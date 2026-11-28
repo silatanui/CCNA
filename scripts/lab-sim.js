@@ -1,4 +1,4 @@
-/* Packet Tracer-Style Interactive Lab & Cisco IOS CLI Simulation Engine (12 CCNA 200-301 Labs) */
+/* Packet Tracer-Style Interactive Lab & Cisco IOS CLI Simulation Engine (20 CCNA 200-301 Labs) */
 
 const LAB_STORAGE_KEY = 'ccna_labs_completed_v1';
 
@@ -20,7 +20,7 @@ function saveCompletedLabs(ids) {
 }
 
 /* =========================================================
- * 12 Progressive CCNA 200-301 Packet Tracer Labs
+ * 20 Progressive CCNA 200-301 Packet Tracer Labs
  * ========================================================= */
 export const CCNA_LABS = [
   /* ---------- BASIC LABS (01 - 04) ---------- */
@@ -647,14 +647,504 @@ export const CCNA_LABS = [
       'show ipv6 route',
       'ping 2001:db8:20::10'
     ]
+  },
+
+  /* ---------- ADDITIONAL LABS (13 - 20) ---------- */
+  {
+    id: 'lab-13-harden',
+    number: '13',
+    title: 'Switch hardening: secrets, banner and management SVI',
+    level: 'Basic',
+    domain: 'Security Fundamentals',
+    summary: 'Secure SW1: set an enable secret, encrypt stored passwords, add a login banner, create a local admin user, protect the console line, and give the switch a management IP on VLAN 99 with a default gateway.',
+    nodes: [
+      { id: 'PC1', type: 'pc', label: 'Admin-PC', sub: '192.168.99.10/24', x: 110, y: 120 },
+      { id: 'SW1', type: 'switch', label: 'SW1', sub: 'Mgmt VLAN 99', x: 340, y: 120 },
+      { id: 'R1', type: 'router', label: 'R1', sub: '192.168.99.1/24', x: 570, y: 120 }
+    ],
+    links: [
+      { from: 'PC1', to: 'SW1', label: 'Fa0/1', check: () => true },
+      { from: 'SW1', to: 'R1', label: 'Gi0/1 (VLAN 99)', check: (d) => Boolean(d.SW1.interfaces['Vlan99']?.up) }
+    ],
+    defaultDevice: 'SW1',
+    createDevices: () => ({
+      SW1: createSwitch('SW1', {
+        'FastEthernet0/1': { mode: 'access', vlan: 99, up: true },
+        'GigabitEthernet0/1': { mode: 'access', vlan: 99, up: true }
+      }, { 99: 'Mgmt' }),
+      R1: createRouter('R1', {
+        'GigabitEthernet0/0': { ip: '192.168.99.1', mask: '255.255.255.0', up: true, desc: 'Mgmt LAN' }
+      }),
+      PC1: createPC('Admin-PC', '192.168.99.10', '255.255.255.0', '192.168.99.1')
+    }),
+    objectives: [
+      { id: 'secret', text: 'Set an enable secret of at least 8 characters (enable secret <pw>)', check: (d) => d.SW1.enableSecret.length >= 8 },
+      { id: 'enc', text: 'Encrypt stored passwords with service password-encryption', check: (d) => d.SW1.pwEncryption },
+      { id: 'user', text: 'Create a local user named admin with username admin secret <pw>', check: (d) => Boolean(d.SW1.users.admin) },
+      { id: 'banner', text: 'Configure a login banner with banner motd #text#', check: (d) => d.SW1.banner.length > 0 },
+      { id: 'lookup', text: 'Disable DNS lookups with no ip domain-lookup', check: (d) => d.SW1.domainLookup === false },
+      { id: 'con', text: 'Console line: set a password, enable login, and logging synchronous', check: (d) => Boolean(d.SW1.lines.console.password) && Boolean(d.SW1.lines.console.login) && d.SW1.lines.console.loggingSync },
+      { id: 'svi', text: 'Configure interface Vlan99 with 192.168.99.2 255.255.255.0 and no shutdown', check: (d) => d.SW1.interfaces['Vlan99']?.ip === '192.168.99.2' && d.SW1.interfaces['Vlan99']?.mask === '255.255.255.0' && d.SW1.interfaces['Vlan99']?.up },
+      { id: 'gw', text: 'Set ip default-gateway 192.168.99.1', check: (d) => d.SW1.defaultGateway === '192.168.99.1' },
+      { id: 'ping', text: 'Verify management reachability: ping 192.168.99.1 from SW1', check: (d) => d.SW1.pingsOk.includes('192.168.99.1') }
+    ],
+    solution: [
+      '! On SW1:',
+      'enable',
+      'configure terminal',
+      'enable secret Cisco123!',
+      'service password-encryption',
+      'username admin secret Adm1nPass!',
+      'banner motd #Authorized access only#',
+      'no ip domain-lookup',
+      'line console 0',
+      ' password C0nsolePw',
+      ' login',
+      ' logging synchronous',
+      ' exit',
+      'interface vlan 99',
+      ' ip address 192.168.99.2 255.255.255.0',
+      ' no shutdown',
+      ' exit',
+      'ip default-gateway 192.168.99.1',
+      'end',
+      'ping 192.168.99.1',
+      'show running-config'
+    ]
+  },
+  {
+    id: 'lab-14-trouble-lan',
+    number: '14',
+    title: 'Troubleshoot a dead LAN interface',
+    level: 'Basic',
+    domain: 'Network Fundamentals',
+    summary: 'Users on 192.168.40.0/24 cannot reach their gateway. Use show ip interface brief to find the faults on R1, fix the interface, label it, and shut down the unused port.',
+    nodes: [
+      { id: 'R1', type: 'router', label: 'R1', sub: 'Gi0/0 192.168.40.1', x: 165, y: 120 },
+      { id: 'SW1', type: 'switch', label: 'SW1', sub: 'User access', x: 365, y: 120 },
+      { id: 'PC1', type: 'pc', label: 'PC1', sub: '192.168.40.10/24', x: 565, y: 120 }
+    ],
+    links: [
+      { from: 'R1', to: 'SW1', label: 'Gi0/0', check: (d) => d.R1.interfaces['GigabitEthernet0/0'].up && d.R1.interfaces['GigabitEthernet0/0'].mask === '255.255.255.0' },
+      { from: 'SW1', to: 'PC1', label: 'Fa0/1', check: () => true }
+    ],
+    defaultDevice: 'R1',
+    createDevices: () => ({
+      R1: createRouter('R1', {
+        'GigabitEthernet0/0': { ip: '192.168.40.1', mask: '255.255.0.0', up: false, desc: '' },
+        'GigabitEthernet0/1': { ip: '', mask: '', up: true, desc: '' }
+      }),
+      SW1: createSwitch('SW1', {
+        'GigabitEthernet0/1': { mode: 'access', vlan: 1, up: true },
+        'FastEthernet0/1': { mode: 'access', vlan: 1, up: true }
+      }),
+      PC1: createPC('PC1', '192.168.40.10', '255.255.255.0', '192.168.40.1')
+    }),
+    objectives: [
+      { id: 'mask', text: 'Fix the Gi0/0 subnet mask to 255.255.255.0', check: (d) => d.R1.interfaces['GigabitEthernet0/0'].ip === '192.168.40.1' && d.R1.interfaces['GigabitEthernet0/0'].mask === '255.255.255.0' },
+      { id: 'up', text: 'Bring Gi0/0 up with no shutdown', check: (d) => d.R1.interfaces['GigabitEthernet0/0'].up },
+      { id: 'desc', text: 'Set the Gi0/0 description to USERS-LAN', check: (d) => d.R1.interfaces['GigabitEthernet0/0'].desc === 'USERS-LAN' },
+      { id: 'unused', text: 'Administratively shut down the unused Gi0/1 interface', check: (d) => d.R1.interfaces['GigabitEthernet0/1'].up === false },
+      { id: 'ping-r1', text: 'Ping 192.168.40.10 from R1', check: (d) => d.R1.pingsOk.includes('192.168.40.10') },
+      { id: 'ping-pc', text: 'Click PC1 and ping its gateway 192.168.40.1', check: (d) => d.PC1.pingsOk.includes('192.168.40.1') }
+    ],
+    solution: [
+      '! On R1:',
+      'enable',
+      'show ip interface brief',
+      'configure terminal',
+      'interface g0/0',
+      ' ip address 192.168.40.1 255.255.255.0',
+      ' description USERS-LAN',
+      ' no shutdown',
+      ' exit',
+      'interface g0/1',
+      ' shutdown',
+      ' end',
+      'ping 192.168.40.10',
+      '! Then click PC1 and run: ping 192.168.40.1'
+    ]
+  },
+  {
+    id: 'lab-15-trunk-hardening',
+    number: '15',
+    title: 'Trunk hardening and unused-port lockdown',
+    level: 'Intermediate',
+    domain: 'Network Access',
+    summary: 'On SW1, restrict the Gi0/1 trunk to VLANs 10, 20 and 99 with native VLAN 99, disable DTP, then park the unused Fa0/10 to Fa0/12 ports in a shutdown BLACKHOLE VLAN 999.',
+    nodes: [
+      { id: 'PC1', type: 'pc', label: 'PC1', sub: 'VLAN 10', x: 120, y: 66 },
+      { id: 'PC2', type: 'pc', label: 'PC2', sub: 'VLAN 20', x: 120, y: 174 },
+      { id: 'SW1', type: 'switch', label: 'SW1', sub: 'Harden this switch', x: 350, y: 120 },
+      { id: 'SW2', type: 'switch', label: 'SW2', sub: 'Distribution', x: 575, y: 120 }
+    ],
+    links: [
+      { from: 'PC1', to: 'SW1', label: 'Fa0/1', check: () => true },
+      { from: 'PC2', to: 'SW1', label: 'Fa0/2', check: () => true },
+      { from: 'SW1', to: 'SW2', label: 'Gi0/1 Trunk', check: (d) => d.SW1.interfaces['GigabitEthernet0/1'].allowedVlans === '10,20,99' && d.SW1.interfaces['GigabitEthernet0/1'].nativeVlan === 99 }
+    ],
+    defaultDevice: 'SW1',
+    createDevices: () => ({
+      SW1: createSwitch('SW1', {
+        'FastEthernet0/1': { mode: 'access', vlan: 10, up: true },
+        'FastEthernet0/2': { mode: 'access', vlan: 20, up: true },
+        'FastEthernet0/10': { mode: 'access', vlan: 1, up: true },
+        'FastEthernet0/11': { mode: 'access', vlan: 1, up: true },
+        'FastEthernet0/12': { mode: 'access', vlan: 1, up: true },
+        'GigabitEthernet0/1': { mode: 'trunk', vlan: 1, nativeVlan: 1, allowedVlans: '1-4094', up: true }
+      }, { 10: 'Sales', 20: 'Eng', 99: 'Native' }),
+      SW2: createSwitch('SW2', {
+        'GigabitEthernet0/1': { mode: 'trunk', vlan: 1, nativeVlan: 99, allowedVlans: '10,20,99', up: true }
+      }, { 10: 'Sales', 20: 'Eng', 99: 'Native' }),
+      PC1: createPC('PC1', '192.168.10.10', '255.255.255.0', '192.168.10.1'),
+      PC2: createPC('PC2', '192.168.20.10', '255.255.255.0', '192.168.20.1')
+    }),
+    objectives: [
+      { id: 'native', text: 'Set the Gi0/1 trunk native VLAN to 99', check: (d) => d.SW1.interfaces['GigabitEthernet0/1'].nativeVlan === 99 },
+      { id: 'allowed', text: 'Allow only VLANs 10,20,99 on the Gi0/1 trunk', check: (d) => d.SW1.interfaces['GigabitEthernet0/1'].allowedVlans === '10,20,99' },
+      { id: 'dtp', text: 'Disable DTP on Gi0/1 with switchport nonegotiate', check: (d) => Boolean(d.SW1.interfaces['GigabitEthernet0/1'].nonegotiate) },
+      { id: 'vlan999', text: 'Create VLAN 999 named BLACKHOLE', check: (d) => (d.SW1.vlans[999] || '').toLowerCase() === 'blackhole' },
+      { id: 'park', text: 'Place Fa0/10, Fa0/11 and Fa0/12 in access VLAN 999', check: (d) => ['10', '11', '12'].every((n) => d.SW1.interfaces[`FastEthernet0/${n}`].mode === 'access' && d.SW1.interfaces[`FastEthernet0/${n}`].vlan === 999) },
+      { id: 'shut', text: 'Shut down Fa0/10, Fa0/11 and Fa0/12', check: (d) => ['10', '11', '12'].every((n) => d.SW1.interfaces[`FastEthernet0/${n}`].up === false) }
+    ],
+    solution: [
+      '! On SW1:',
+      'enable',
+      'configure terminal',
+      'vlan 999',
+      ' name BLACKHOLE',
+      ' exit',
+      'interface g0/1',
+      ' switchport trunk native vlan 99',
+      ' switchport trunk allowed vlan 10,20,99',
+      ' switchport nonegotiate',
+      ' exit',
+      'interface range f0/10-12',
+      ' switchport mode access',
+      ' switchport access vlan 999',
+      ' shutdown',
+      ' end',
+      'show interfaces trunk',
+      'show vlan brief'
+    ]
+  },
+  {
+    id: 'lab-16-ospf-default',
+    number: '16',
+    title: 'OSPF default route injection and passive interface',
+    level: 'Intermediate',
+    domain: 'IP Connectivity',
+    summary: 'R1 is the internet edge. Add a static default route to the ISP, form OSPF Area 0 with R2, keep Gi0/0 passive, and advertise the default route with default-information originate so R2 can reach 8.8.8.8.',
+    nodes: [
+      { id: 'ISP', type: 'cloud', label: 'ISP', sub: '203.0.113.1/30', x: 90, y: 120 },
+      { id: 'R1', type: 'router', label: 'R1', sub: 'Edge Router', x: 265, y: 120 },
+      { id: 'R2', type: 'router', label: 'R2', sub: '10.0.12.2/30 (Area 0)', x: 455, y: 120 },
+      { id: 'PC2', type: 'pc', label: 'PC2', sub: '192.168.20.10/24', x: 615, y: 120 }
+    ],
+    links: [
+      { from: 'ISP', to: 'R1', label: 'Gi0/0', check: (d) => d.R1.staticRoutes.some((r) => r.dest === '0.0.0.0' && r.nextHop === '203.0.113.1') },
+      { from: 'R1', to: 'R2', label: '10.0.12.0/30 OSPF', check: (d) => isOspfAdjacencyUp(d.R1) },
+      { from: 'R2', to: 'PC2', label: 'Gi0/0', check: () => true }
+    ],
+    defaultDevice: 'R1',
+    createDevices: () => ({
+      ISP: createPC('ISP', '203.0.113.1', '255.255.255.252', '0.0.0.0'),
+      R1: createRouter('R1', {
+        'GigabitEthernet0/0': { ip: '203.0.113.2', mask: '255.255.255.252', up: true, desc: 'ISP uplink' },
+        'GigabitEthernet0/1': { ip: '10.0.12.1', mask: '255.255.255.252', up: true, desc: 'Transit to R2' }
+      }),
+      R2: createRouter('R2', {
+        'GigabitEthernet0/0': { ip: '192.168.20.1', mask: '255.255.255.0', up: true, desc: 'LAN20' },
+        'GigabitEthernet0/1': { ip: '10.0.12.2', mask: '255.255.255.252', up: true, desc: 'Transit to R1' }
+      }, { processId: 1, routerId: '2.2.2.2', networks: ['10.0.12.0 0.0.0.3 area 0', '192.168.20.0 0.0.0.255 area 0'], passive: ['GigabitEthernet0/0'] }),
+      PC2: createPC('PC2', '192.168.20.10', '255.255.255.0', '192.168.20.1')
+    }),
+    objectives: [
+      { id: 'static', text: 'Add default route: ip route 0.0.0.0 0.0.0.0 203.0.113.1', check: (d) => d.R1.staticRoutes.some((r) => r.dest === '0.0.0.0' && r.mask === '0.0.0.0' && r.nextHop === '203.0.113.1') },
+      { id: 'rid', text: 'Start router ospf 1 and set router-id 1.1.1.1', check: (d) => d.R1.ospf.processId === 1 && d.R1.ospf.routerId === '1.1.1.1' },
+      { id: 'net', text: 'Advertise 10.0.12.0 0.0.0.3 in area 0 to form FULL adjacency with R2', check: (d) => isOspfAdjacencyUp(d.R1) },
+      { id: 'passive', text: 'Make Gi0/0 (ISP link) a passive interface in OSPF', check: (d) => d.R1.ospf.passive.includes('GigabitEthernet0/0') },
+      { id: 'orig', text: 'Advertise the default route with default-information originate', check: (d) => Boolean(d.R1.ospf.defaultOriginate) },
+      { id: 'ping-r1', text: 'Ping 8.8.8.8 from R1', check: (d) => d.R1.pingsOk.includes('8.8.8.8') },
+      { id: 'ping-r2', text: 'Click R2 and ping 8.8.8.8 (R2 learns the default via OSPF)', check: (d) => d.R2.pingsOk.includes('8.8.8.8') }
+    ],
+    solution: [
+      '! On R1:',
+      'enable',
+      'configure terminal',
+      'ip route 0.0.0.0 0.0.0.0 203.0.113.1',
+      'router ospf 1',
+      ' router-id 1.1.1.1',
+      ' network 10.0.12.0 0.0.0.3 area 0',
+      ' passive-interface g0/0',
+      ' default-information originate',
+      ' end',
+      'ping 8.8.8.8',
+      '! Then click R2 and run:',
+      'show ip route',
+      'ping 8.8.8.8'
+    ]
+  },
+  {
+    id: 'lab-17-ntp-syslog',
+    number: '17',
+    title: 'NTP, syslog and SNMP monitoring',
+    level: 'Intermediate',
+    domain: 'IP Services',
+    summary: 'Point R1 at the NTP and syslog server 10.0.0.100, stamp log messages with date and time, limit the log level to informational, and add a read-only SNMP community.',
+    nodes: [
+      { id: 'R1', type: 'router', label: 'R1', sub: '10.0.0.1/24', x: 165, y: 120 },
+      { id: 'SW1', type: 'switch', label: 'SW1', sub: 'Server LAN', x: 365, y: 120 },
+      { id: 'SRV1', type: 'server', label: 'NMS-SRV', sub: '10.0.0.100 NTP/Syslog', x: 565, y: 120 }
+    ],
+    links: [
+      { from: 'R1', to: 'SW1', label: 'Gi0/0', check: () => true },
+      { from: 'SW1', to: 'SRV1', label: 'Fa0/1', check: (d) => d.R1.ntpServers.includes('10.0.0.100') && d.R1.logHosts.includes('10.0.0.100') }
+    ],
+    defaultDevice: 'R1',
+    createDevices: () => ({
+      R1: createRouter('R1', {
+        'GigabitEthernet0/0': { ip: '10.0.0.1', mask: '255.255.255.0', up: true, desc: 'Server LAN' }
+      }),
+      SW1: createSwitch('SW1', {
+        'GigabitEthernet0/1': { mode: 'access', vlan: 1, up: true },
+        'FastEthernet0/1': { mode: 'access', vlan: 1, up: true }
+      }),
+      SRV1: createPC('NMS-SRV', '10.0.0.100', '255.255.255.0', '10.0.0.1')
+    }),
+    objectives: [
+      { id: 'ntp', text: 'Synchronize time with ntp server 10.0.0.100', check: (d) => d.R1.ntpServers.includes('10.0.0.100') },
+      { id: 'host', text: 'Send logs to the syslog server with logging host 10.0.0.100', check: (d) => d.R1.logHosts.includes('10.0.0.100') },
+      { id: 'trap', text: 'Limit the log level with logging trap informational', check: (d) => ['informational', '6'].includes(d.R1.logTrap) },
+      { id: 'ts', text: 'Add timestamps: service timestamps log datetime msec', check: (d) => d.R1.timestamps },
+      { id: 'snmp', text: 'Configure SNMP community CCNA-RO as read-only (no read-write communities)', check: (d) => d.R1.snmp.some((c) => c.name === 'CCNA-RO' && c.mode === 'ro') && !d.R1.snmp.some((c) => c.mode === 'rw') },
+      { id: 'ping', text: 'Verify reachability: ping 10.0.0.100 from R1', check: (d) => d.R1.pingsOk.includes('10.0.0.100') }
+    ],
+    solution: [
+      '! On R1:',
+      'enable',
+      'configure terminal',
+      'ntp server 10.0.0.100',
+      'service timestamps log datetime msec',
+      'logging host 10.0.0.100',
+      'logging trap informational',
+      'snmp-server community CCNA-RO ro',
+      'end',
+      'ping 10.0.0.100',
+      'show ntp status',
+      'show logging',
+      'show snmp'
+    ]
+  },
+  {
+    id: 'lab-18-named-acl',
+    number: '18',
+    title: 'Named ACLs: protect VTY and isolate guests',
+    level: 'Intermediate',
+    domain: 'Security Fundamentals',
+    summary: 'Create a named standard ACL MGMT-ONLY and apply it to the VTY lines, then build a named extended ACL GUEST-IN that blocks the guest LAN from the admin LAN while permitting everything else.',
+    nodes: [
+      { id: 'PC1', type: 'pc', label: 'Admin-PC', sub: '192.168.10.10/24', x: 110, y: 120 },
+      { id: 'R1', type: 'router', label: 'R1', sub: 'Gi0/0 admin, Gi0/2 guest', x: 350, y: 120 },
+      { id: 'PC2', type: 'pc', label: 'Guest-PC', sub: '192.168.50.10/24', x: 580, y: 120 }
+    ],
+    links: [
+      { from: 'PC1', to: 'R1', label: 'Gi0/0', check: (d) => d.R1.lines.vty.accessClass === 'MGMT-ONLY' },
+      { from: 'R1', to: 'PC2', label: 'Gi0/2', check: (d) => d.R1.interfaces['GigabitEthernet0/2'].aclIn === 'GUEST-IN' }
+    ],
+    defaultDevice: 'R1',
+    createDevices: () => ({
+      R1: createRouter('R1', {
+        'GigabitEthernet0/0': { ip: '192.168.10.1', mask: '255.255.255.0', up: true, desc: 'Admin LAN' },
+        'GigabitEthernet0/2': { ip: '192.168.50.1', mask: '255.255.255.0', up: true, desc: 'Guest LAN' }
+      }),
+      PC1: createPC('Admin-PC', '192.168.10.10', '255.255.255.0', '192.168.10.1'),
+      PC2: createPC('Guest-PC', '192.168.50.10', '255.255.255.0', '192.168.50.1')
+    }),
+    objectives: [
+      { id: 'std', text: 'Create standard ACL MGMT-ONLY that permits 192.168.10.0 0.0.0.255', check: (d) => (d.R1.acls['MGMT-ONLY'] || []).some((r) => r.startsWith('permit') && r.includes('192.168.10.0 0.0.0.255')) },
+      { id: 'vty', text: 'Apply it to line vty 0 4 with access-class MGMT-ONLY in', check: (d) => d.R1.lines.vty.accessClass === 'MGMT-ONLY' },
+      { id: 'deny', text: 'Create extended ACL GUEST-IN denying ip 192.168.50.0 0.0.0.255 to 192.168.10.0 0.0.0.255', check: (d) => (d.R1.acls['GUEST-IN'] || []).some((r) => r.startsWith('deny') && r.includes('192.168.50.0 0.0.0.255') && r.includes('192.168.10.0 0.0.0.255')) },
+      { id: 'permit', text: 'End GUEST-IN with permit ip any any', check: (d) => (d.R1.acls['GUEST-IN'] || []).some((r) => /^permit ip any any/.test(r)) },
+      { id: 'apply', text: 'Apply GUEST-IN inbound on Gi0/2 with ip access-group GUEST-IN in', check: (d) => d.R1.interfaces['GigabitEthernet0/2'].aclIn === 'GUEST-IN' }
+    ],
+    solution: [
+      '! On R1:',
+      'enable',
+      'configure terminal',
+      'ip access-list standard MGMT-ONLY',
+      ' permit 192.168.10.0 0.0.0.255',
+      ' exit',
+      'line vty 0 4',
+      ' access-class MGMT-ONLY in',
+      ' exit',
+      'ip access-list extended GUEST-IN',
+      ' deny ip 192.168.50.0 0.0.0.255 192.168.10.0 0.0.0.255',
+      ' permit ip any any',
+      ' exit',
+      'interface g0/2',
+      ' ip access-group GUEST-IN in',
+      ' end',
+      'show ip access-lists'
+    ]
+  },
+  {
+    id: 'lab-19-multifault',
+    number: '19',
+    title: 'Troubleshooting: three hidden faults to the branch server',
+    level: 'Advanced',
+    domain: 'IP Connectivity',
+    summary: 'PC1 cannot ping Branch-SRV (172.16.50.10). R1 has three independent faults. Use show ip interface brief, show ip route and show access-lists, fix each one, and prove it with a ping from PC1.',
+    nodes: [
+      { id: 'PC1', type: 'pc', label: 'PC1', sub: '192.168.1.10/24', x: 95, y: 120 },
+      { id: 'R1', type: 'router', label: 'R1-HQ', sub: 'Three faults here', x: 265, y: 120 },
+      { id: 'R2', type: 'router', label: 'R2-Branch', sub: '10.0.1.2/30', x: 465, y: 120 },
+      { id: 'SRV1', type: 'server', label: 'Branch-SRV', sub: '172.16.50.10/24', x: 625, y: 120 }
+    ],
+    links: [
+      { from: 'PC1', to: 'R1', label: 'Gi0/0', check: (d) => !d.R1.interfaces['GigabitEthernet0/0'].aclIn || !(d.R1.acls[d.R1.interfaces['GigabitEthernet0/0'].aclIn] || []).some((r) => r.includes('deny')) },
+      { from: 'R1', to: 'R2', label: 'Gi0/1 WAN', check: (d) => d.R1.interfaces['GigabitEthernet0/1'].up && d.R1.staticRoutes.some((r) => r.dest === '172.16.50.0' && r.nextHop === '10.0.1.2') },
+      { from: 'R2', to: 'SRV1', label: '172.16.50.0/24', check: () => true }
+    ],
+    defaultDevice: 'R1',
+    createDevices: () => {
+      const r1 = createRouter('R1-HQ', {
+        'GigabitEthernet0/0': { ip: '192.168.1.1', mask: '255.255.255.0', up: true, desc: 'HQ LAN', aclIn: '101' },
+        'GigabitEthernet0/1': { ip: '10.0.1.1', mask: '255.255.255.252', up: false, desc: 'Primary WAN' }
+      });
+      r1.acls['101'] = ['deny icmp 192.168.1.0 0.0.0.255 any', 'permit ip any any'];
+      r1.staticRoutes.push({ dest: '172.16.50.0', mask: '255.255.255.0', nextHop: '10.0.9.2', ad: 1 });
+      return {
+        PC1: createPC('PC1', '192.168.1.10', '255.255.255.0', '192.168.1.1'),
+        R1: r1,
+        R2: createRouter('R2-Branch', {
+          'GigabitEthernet0/0': { ip: '172.16.50.1', mask: '255.255.255.0', up: true, desc: 'Branch LAN' },
+          'GigabitEthernet0/1': { ip: '10.0.1.2', mask: '255.255.255.252', up: true, desc: 'Primary WAN' }
+        }),
+        SRV1: createPC('Branch-SRV', '172.16.50.10', '255.255.255.0', '172.16.50.1')
+      };
+    },
+    objectives: [
+      { id: 'wan', text: 'Fault 1: bring up the R1 Gi0/1 WAN interface', check: (d) => d.R1.interfaces['GigabitEthernet0/1'].up },
+      { id: 'badroute', text: 'Fault 2a: remove the wrong static route via 10.0.9.2', check: (d) => !d.R1.staticRoutes.some((r) => r.nextHop === '10.0.9.2') },
+      { id: 'goodroute', text: 'Fault 2b: add ip route 172.16.50.0 255.255.255.0 10.0.1.2', check: (d) => d.R1.staticRoutes.some((r) => r.dest === '172.16.50.0' && r.mask === '255.255.255.0' && r.nextHop === '10.0.1.2') },
+      { id: 'acl', text: 'Fault 3: stop ACL 101 from denying ICMP on Gi0/0 (remove it from the interface or delete the ACL)', check: (d) => { const n = d.R1.interfaces['GigabitEthernet0/0'].aclIn; return !n || !(d.R1.acls[n] || []).some((r) => r.includes('deny')); } },
+      { id: 'ping', text: 'Click PC1 and ping 172.16.50.10 successfully', check: (d) => d.PC1.pingsOk.includes('172.16.50.10') }
+    ],
+    solution: [
+      '! On R1-HQ:',
+      'enable',
+      'show ip interface brief',
+      'show ip route',
+      'show access-lists',
+      'configure terminal',
+      'interface g0/1',
+      ' no shutdown',
+      ' exit',
+      'no ip route 172.16.50.0 255.255.255.0 10.0.9.2',
+      'ip route 172.16.50.0 255.255.255.0 10.0.1.2',
+      'interface g0/0',
+      ' no ip access-group 101 in',
+      ' end',
+      '! Then click PC1 and run: ping 172.16.50.10'
+    ]
+  },
+  {
+    id: 'lab-20-ipv6-eui64',
+    number: '20',
+    title: 'IPv6 EUI-64 and link-local addressing',
+    level: 'Advanced',
+    domain: 'IP Connectivity',
+    summary: 'Enable IPv6 routing on R1, let Gi0/0 (MAC 0001.4321.0A01) build its address with EUI-64 from 2001:db8:1:1::/64, give Gi0/1 the static address 2001:db8:1:12::1/64, set link-local fe80::1 on both, and ping R2.',
+    nodes: [
+      { id: 'PC1', type: 'pc', label: 'PC1', sub: '2001:db8:1:1::10/64', x: 130, y: 120 },
+      { id: 'R1', type: 'router', label: 'R1', sub: 'EUI-64 on Gi0/0', x: 345, y: 120 },
+      { id: 'R2', type: 'router', label: 'R2', sub: '2001:db8:1:12::2/64', x: 560, y: 120 }
+    ],
+    links: [
+      { from: 'PC1', to: 'R1', label: 'Gi0/0 EUI-64', check: (d) => d.R1.interfaces['GigabitEthernet0/0'].ipv6 === '2001:db8:1:1:201:43ff:fe21:a01/64' },
+      { from: 'R1', to: 'R2', label: 'Gi0/1 2001:db8:1:12::/64', check: (d) => d.R1.interfaces['GigabitEthernet0/1'].ipv6 === '2001:db8:1:12::1/64' }
+    ],
+    defaultDevice: 'R1',
+    createDevices: () => ({
+      PC1: createPC('PC1', '2001:db8:1:1::10', '/64', 'fe80::1'),
+      R1: createRouter('R1', {
+        'GigabitEthernet0/0': { ip: '', mask: '', ipv6: '', up: true, desc: 'LAN', mac: '0001.4321.0A01' },
+        'GigabitEthernet0/1': { ip: '', mask: '', ipv6: '', up: true, desc: 'Transit', mac: '0001.4321.0A02' }
+      }),
+      R2: createRouter('R2', {
+        'GigabitEthernet0/1': { ip: '', mask: '', ipv6: '2001:db8:1:12::2/64', linkLocal: 'fe80::2', up: true, desc: 'Transit', mac: '0001.4321.0B01' }
+      })
+    }),
+    objectives: [
+      { id: 'en', text: 'Enable ipv6 unicast-routing on R1', check: (d) => d.R1.ipv6Routing },
+      { id: 'eui', text: 'Gi0/0: ipv6 address 2001:db8:1:1::/64 eui-64', check: (d) => d.R1.interfaces['GigabitEthernet0/0'].ipv6 === '2001:db8:1:1:201:43ff:fe21:a01/64' },
+      { id: 'static', text: 'Gi0/1: ipv6 address 2001:db8:1:12::1/64', check: (d) => d.R1.interfaces['GigabitEthernet0/1'].ipv6 === '2001:db8:1:12::1/64' },
+      { id: 'll', text: 'Set the link-local address fe80::1 on both Gi0/0 and Gi0/1', check: (d) => d.R1.interfaces['GigabitEthernet0/0'].linkLocal === 'fe80::1' && d.R1.interfaces['GigabitEthernet0/1'].linkLocal === 'fe80::1' },
+      { id: 'ping', text: 'Ping R2 at 2001:db8:1:12::2 from R1', check: (d) => d.R1.pingsOk.includes('2001:db8:1:12::2') }
+    ],
+    solution: [
+      '! On R1:',
+      'enable',
+      'configure terminal',
+      'ipv6 unicast-routing',
+      'interface g0/0',
+      ' ipv6 address 2001:db8:1:1::/64 eui-64',
+      ' ipv6 address fe80::1 link-local',
+      'interface g0/1',
+      ' ipv6 address 2001:db8:1:12::1/64',
+      ' ipv6 address fe80::1 link-local',
+      ' end',
+      'show ipv6 interface brief',
+      'ping 2001:db8:1:12::2'
+    ]
   }
 ];
+
+/* Labs in study order (Basic, Intermediate, Advanced; then by lab number). */
+const LEVEL_RANK = { Basic: 0, Intermediate: 1, Advanced: 2 };
+const LABS_BY_LEVEL = [...CCNA_LABS].sort(
+  (a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level] || Number(a.number) - Number(b.number)
+);
 
 /* =========================================================
  * Device Factory Helpers
  * ========================================================= */
+/* Device-wide settings shared by routers and switches (hardening, services, lines). */
+function commonDeviceState() {
+  return {
+    enableSecret: '',
+    pwEncryption: false,
+    banner: '',
+    domainLookup: true,
+    users: {},
+    lines: {
+      console: { password: '', login: false, loggingSync: false },
+      vty: { password: '', login: false, accessClass: '' }
+    },
+    currentLine: 'vty',
+    currentAcl: null,
+    aclType: 'standard',
+    defaultGateway: '',
+    ntpServers: [],
+    logHosts: [],
+    logTrap: '',
+    timestamps: false,
+    snmp: []
+  };
+}
+
+/* EUI-64 interface identifier derived from a Cisco dotted MAC (e.g. 0001.4321.0A01). */
+function euiFromMac(mac) {
+  const h = mac.replace(/\./g, '').toLowerCase();
+  const b0 = (parseInt(h.slice(0, 2), 16) ^ 2).toString(16).padStart(2, '0');
+  const groups = [b0 + h.slice(2, 4), `${h.slice(4, 6)}ff`, `fe${h.slice(6, 8)}`, h.slice(8, 12)];
+  return groups.map((g) => g.replace(/^0+(?=.)/, '')).join(':');
+}
+
 function createRouter(hostname, interfaces, ospfPreset = null) {
   return {
+    ...commonDeviceState(),
     kind: 'router',
     hostname,
     mode: 'user',
@@ -684,6 +1174,7 @@ function createRouter(hostname, interfaces, ospfPreset = null) {
 
 function createSwitch(hostname, interfaces, extraVlans = {}) {
   return {
+    ...commonDeviceState(),
     kind: 'switch',
     hostname,
     mode: 'user',
@@ -756,6 +1247,8 @@ function normalizeInterfaceName(raw) {
   if (poMatch) return `Port-channel${poMatch[2]}`;
   const loMatch = s.match(/^(lo|loopback)\s*(\d+)$/);
   if (loMatch) return `Loopback${loMatch[2]}`;
+  const vlanMatch = s.match(/^vlan\s*(\d+)$/);
+  if (vlanMatch) return `Vlan${vlanMatch[1]}`;
   return null;
 }
 
@@ -773,6 +1266,7 @@ function getPrompt(dev) {
   if (dev.mode === 'router') return `${h}(config-router)#`;
   if (dev.mode === 'vlan') return `${h}(config-vlan)#`;
   if (dev.mode === 'line') return `${h}(config-line)#`;
+  if (dev.mode === 'acl') return `${h}(config-${dev.aclType === 'extended' ? 'ext' : 'std'}-nacl)#`;
   return `${h}#`;
 }
 
@@ -843,6 +1337,58 @@ function runSimulatedPing(lab, devices, sourceId, targetIp) {
         r1.ipv6Routes.some((r) => r.prefix === '2001:db8:20::/64' && r.nextHop === '2001:db8:12::2');
       if (ok) success = true;
       else reason = 'Ensure ipv6 unicast-routing, Gi0/0 & Gi0/1 IPv6 addresses, and ipv6 route are configured on R1.';
+    }
+  } else if (lab.id === 'lab-13-harden') {
+    const svi = devices.SW1.interfaces['Vlan99'];
+    if (sourceId === 'SW1' && targetIp === '192.168.99.1') {
+      if (svi?.up && svi.ip?.startsWith('192.168.99.')) success = true;
+      else reason = 'SW1 has no working management SVI: configure and enable interface Vlan99 in 192.168.99.0/24.';
+    }
+  } else if (lab.id === 'lab-14-trouble-lan') {
+    const g0 = devices.R1.interfaces['GigabitEthernet0/0'];
+    const lanOk = g0.up && g0.ip === '192.168.40.1' && g0.mask === '255.255.255.0';
+    if ((sourceId === 'R1' && targetIp === '192.168.40.10') || (sourceId === 'PC1' && targetIp === '192.168.40.1')) {
+      if (lanOk) success = true;
+      else if (!g0.up) reason = 'R1 Gi0/0 is administratively down.';
+      else reason = 'R1 Gi0/0 mask does not match the 192.168.40.0/24 LAN.';
+    }
+  } else if (lab.id === 'lab-16-ospf-default') {
+    const r1 = devices.R1;
+    const g0 = r1.interfaces['GigabitEthernet0/0'];
+    const defaultOk = r1.staticRoutes.some((r) => r.dest === '0.0.0.0' && r.mask === '0.0.0.0' && r.nextHop === '203.0.113.1') && g0.up;
+    if (targetIp === '8.8.8.8') {
+      if (sourceId === 'R1') {
+        if (defaultOk) success = true;
+        else reason = 'R1 has no default route toward the ISP (203.0.113.1).';
+      } else if (sourceId === 'R2') {
+        if (!isOspfAdjacencyUp(r1)) reason = 'No route: R1 and R2 are not OSPF neighbors yet.';
+        else if (!r1.ospf.defaultOriginate) reason = 'No default route in R2 table: R1 is not advertising one (default-information originate).';
+        else if (!defaultOk) reason = 'R1 advertises a default route but has no static default toward the ISP.';
+        else success = true;
+      }
+    }
+  } else if (lab.id === 'lab-17-ntp-syslog') {
+    if (sourceId === 'R1' && targetIp === '10.0.0.100') {
+      if (devices.R1.interfaces['GigabitEthernet0/0'].up) success = true;
+      else reason = 'R1 Gi0/0 is down.';
+    }
+  } else if (lab.id === 'lab-19-multifault') {
+    const r1 = devices.R1;
+    const g1 = r1.interfaces['GigabitEthernet0/1'];
+    const routeOk = r1.staticRoutes.some((r) => r.dest === '172.16.50.0' && r.mask === '255.255.255.0' && r.nextHop === '10.0.1.2');
+    const aclName = r1.interfaces['GigabitEthernet0/0'].aclIn;
+    const aclBlocks = Boolean(aclName && (r1.acls[aclName] || []).some((rule) => rule.includes('deny icmp') || rule.includes('deny ip')));
+    if (['172.16.50.10', '172.16.50.1'].includes(targetIp) && ['R1', 'PC1'].includes(sourceId)) {
+      if (!g1.up) reason = 'R1 Gi0/1 (Primary WAN) is administratively down.';
+      else if (!routeOk) reason = 'R1 has no route to 172.16.50.0/24 via 10.0.1.2 (check the next hop).';
+      else if (sourceId === 'PC1' && aclBlocks) reason = `Packets from PC1 are dropped by inbound ACL ${aclName} on R1 Gi0/0.`;
+      else success = true;
+    }
+  } else if (lab.id === 'lab-20-ipv6-eui64') {
+    if (sourceId === 'R1' && targetIp.toLowerCase() === '2001:db8:1:12::2') {
+      const g1 = devices.R1.interfaces['GigabitEthernet0/1'];
+      if (devices.R1.ipv6Routing && g1.up && g1.ipv6 === '2001:db8:1:12::1/64') success = true;
+      else reason = 'Enable ipv6 unicast-routing and set 2001:db8:1:12::1/64 on R1 Gi0/1.';
     }
   } else if (targetIp === '127.0.0.1') {
     success = true;
@@ -959,8 +1505,9 @@ function executeCommand(lab, devices, deviceId, rawInput) {
     return;
   }
   if (lower === 'exit') {
-    if (['if', 'router', 'vlan', 'line', 'dhcp'].includes(dev.mode)) {
+    if (['if', 'router', 'vlan', 'line', 'dhcp', 'acl'].includes(dev.mode)) {
       dev.mode = 'config';
+      dev.currentAcl = null;
       dev.currentIf = null;
       dev.currentIfRange = null;
       dev.currentVlan = null;
@@ -1040,10 +1587,16 @@ function executeCommand(lab, devices, deviceId, rawInput) {
       return;
     }
     if (!dev.interfaces[norm]) {
-      if ((norm.includes('.') && dev.kind === 'router') || (norm.startsWith('Port-channel') && dev.kind === 'switch')) {
-        dev.interfaces[norm] = norm.startsWith('Port-channel')
-          ? { mode: 'dynamic auto', vlan: 1, up: true }
-          : { ip: '', mask: '', ipv6: '', up: true, dot1q: null };
+      if ((norm.includes('.') && dev.kind === 'router') || (norm.startsWith('Port-channel') && dev.kind === 'switch') || (norm.startsWith('Vlan') && dev.kind === 'switch')) {
+        if (norm.startsWith('Vlan')) {
+          const svi = Number(norm.replace('Vlan', ''));
+          if (!dev.vlans[svi]) dev.output.push(`% Warning: VLAN ${svi} does not exist yet; the SVI stays down until it does.`);
+          dev.interfaces[norm] = { ip: '', mask: '', up: false, desc: '' };
+        } else {
+          dev.interfaces[norm] = norm.startsWith('Port-channel')
+            ? { mode: 'dynamic auto', vlan: 1, up: true }
+            : { ip: '', mask: '', ipv6: '', up: true, dot1q: null };
+        }
       } else {
         dev.output.push(`% Interface ${norm} does not exist on ${dev.hostname}. Available: ${Object.keys(dev.interfaces).join(', ')}`);
         return;
@@ -1066,6 +1619,73 @@ function executeCommand(lab, devices, deviceId, rawInput) {
   /* Global Config */
   if (dev.mode === 'config') {
     if (tokens[0] === 'hostname' && cmd.split(/\s+/)[1]) { dev.hostname = cmd.split(/\s+/)[1]; return; }
+
+    /* Device hardening & management services */
+    const words = cmd.split(/\s+/);
+    if (tokens[0] === 'enable' && tokens[1] === 'secret' && words.length >= 3) {
+      dev.enableSecret = words[words.length - 1];
+      return;
+    }
+    if (lower === 'service password-encryption') { dev.pwEncryption = true; return; }
+    if (lower === 'no service password-encryption') { dev.pwEncryption = false; return; }
+    if (lower === 'no ip domain-lookup') { dev.domainLookup = false; return; }
+    if (tokens[0] === 'banner' && tokens[1] === 'motd') {
+      const bm = cmd.match(/^banner\s+motd\s+(\S)(.*)\1\s*$/i);
+      if (bm && bm[2].trim()) {
+        dev.banner = bm[2].trim();
+      } else {
+        dev.output.push('% Usage: banner motd #Authorized access only#  (wrap the text in a delimiter character)');
+      }
+      return;
+    }
+    if (tokens[0] === 'username' && words[1]) {
+      if (tokens.includes('secret') || tokens.includes('password')) {
+        dev.users[words[1]] = true;
+      } else {
+        dev.output.push('% Usage: username <name> secret <password>');
+      }
+      return;
+    }
+    if (tokens[0] === 'ip' && tokens[1] === 'default-gateway' && tokens[2]) { dev.defaultGateway = tokens[2]; return; }
+    if (tokens[0] === 'ntp' && tokens[1] === 'server' && tokens[2]) {
+      if (!dev.ntpServers.includes(tokens[2])) dev.ntpServers.push(tokens[2]);
+      return;
+    }
+    if (tokens[0] === 'logging' && tokens[1] === 'host' && tokens[2]) {
+      if (!dev.logHosts.includes(tokens[2])) dev.logHosts.push(tokens[2]);
+      return;
+    }
+    if (tokens[0] === 'logging' && tokens[1] === 'trap' && tokens[2]) { dev.logTrap = tokens[2]; return; }
+    if (lower.startsWith('service timestamps log')) { dev.timestamps = true; return; }
+    if (tokens[0] === 'snmp-server' && tokens[1] === 'community' && words[2]) {
+      const mode = (tokens[3] || 'ro').toLowerCase();
+      if (!['ro', 'rw'].includes(mode)) {
+        dev.output.push('% Usage: snmp-server community <string> ro|rw');
+      } else {
+        dev.snmp.push({ name: words[2], mode });
+      }
+      return;
+    }
+    if (dev.kind === 'router' && tokens[0] === 'ip' && tokens[1] === 'access-list' && ['standard', 'extended'].includes(tokens[2]) && words[3]) {
+      dev.aclType = tokens[2];
+      dev.currentAcl = words[3];
+      if (!dev.acls[dev.currentAcl]) dev.acls[dev.currentAcl] = [];
+      dev.mode = 'acl';
+      return;
+    }
+
+    /* "no" forms used in troubleshooting labs */
+    if (dev.kind === 'router' && tokens[0] === 'no' && tokens[1] === 'ip' && tokens[2] === 'route' && tokens[3] && tokens[4] && tokens[5]) {
+      const before = dev.staticRoutes.length;
+      dev.staticRoutes = dev.staticRoutes.filter((r) => !(r.dest === tokens[3] && r.mask === tokens[4] && r.nextHop === tokens[5]));
+      if (dev.staticRoutes.length === before) dev.output.push('% No matching route to delete');
+      return;
+    }
+    if (dev.kind === 'router' && tokens[0] === 'no' && tokens[1] === 'access-list' && tokens[2]) {
+      if (dev.acls[tokens[2]]) delete dev.acls[tokens[2]];
+      else dev.output.push(`% Access list ${tokens[2]} does not exist`);
+      return;
+    }
     if (dev.kind === 'router' && tokens[0] === 'ip' && tokens[1] === 'domain-name' && tokens[2]) { dev.domainName = cmd.split(/\s+/)[2]; return; }
     if (dev.kind === 'router' && lower.startsWith('crypto key generate rsa')) {
       if (!dev.domainName || dev.hostname === 'Router') {
@@ -1076,7 +1696,8 @@ function executeCommand(lab, devices, deviceId, rawInput) {
       }
       return;
     }
-    if (tokens[0] === 'line' && tokens[1] === 'vty') { dev.mode = 'line'; return; }
+    if (tokens[0] === 'line' && tokens[1] === 'vty') { dev.mode = 'line'; dev.currentLine = 'vty'; return; }
+    if (tokens[0] === 'line' && (tokens[1] === 'console' || tokens[1] === 'con')) { dev.mode = 'line'; dev.currentLine = 'console'; return; }
     if (dev.kind === 'router' && tokens[0] === 'router' && tokens[1] === 'ospf' && /^\d+$/.test(tokens[2] || '')) {
       dev.ospf.processId = Number(tokens[2]);
       dev.mode = 'router';
@@ -1175,6 +1796,9 @@ function executeCommand(lab, devices, deviceId, rawInput) {
         iface.up = false;
         dev.output.push(`%LINK-5-CHANGED: Interface ${ifName}, changed state to administratively down`);
         handled = true;
+      } else if (tokens[0] === 'description' && cmd.split(/\s+/)[1]) {
+        iface.desc = cmd.replace(/^description\s+/i, '');
+        handled = true;
       } else if (dev.kind === 'router') {
         if (tokens[0].startsWith('encap') && tokens[1] === 'dot1q' && /^\d+$/.test(tokens[2] || '')) {
           iface.dot1q = Number(tokens[2]);
@@ -1187,13 +1811,31 @@ function executeCommand(lab, devices, deviceId, rawInput) {
           iface.ip = tokens[2];
           iface.mask = tokens[3];
           handled = true;
+        } else if (lower === 'no ip address') {
+          iface.ip = '';
+          iface.mask = '';
+          handled = true;
+        } else if (tokens[0] === 'no' && tokens[1] === 'ip' && tokens[2] === 'access-group') {
+          delete iface.aclIn;
+          handled = true;
+        } else if (tokens[0] === 'ipv6' && tokens[1].startsWith('add') && tokens[2] && tokens[3] === 'link-local') {
+          iface.linkLocal = tokens[2].toLowerCase();
+          handled = true;
+        } else if (tokens[0] === 'ipv6' && tokens[1].startsWith('add') && tokens[2] && tokens[3] === 'eui-64') {
+          if (!iface.mac) {
+            dev.output.push('% EUI-64 needs an interface MAC address; this interface has none.');
+            return;
+          }
+          const prefixPart = tokens[2].split('/')[0].replace(/:+$/, '');
+          iface.ipv6 = `${prefixPart}:${euiFromMac(iface.mac)}/64`;
+          handled = true;
         } else if (tokens[0] === 'ipv6' && tokens[1].startsWith('add') && tokens[2]) {
           iface.ipv6 = tokens[2].toLowerCase();
           handled = true;
         } else if (lower === 'ip nat inside') { iface.nat = 'inside'; handled = true; }
         else if (lower === 'ip nat outside') { iface.nat = 'outside'; handled = true; }
         else if (tokens[0] === 'ip' && tokens[1] === 'access-group' && tokens[2] && tokens[3] === 'in') {
-          iface.aclIn = tokens[2];
+          iface.aclIn = cmd.split(/\s+/)[2];
           handled = true;
         } else if (lower === 'standby version 2') {
           dev.hsrp.version = 2;
@@ -1205,7 +1847,15 @@ function executeCommand(lab, devices, deviceId, rawInput) {
           else if (tokens[2] === 'preempt') { dev.hsrp.preempt = true; handled = true; }
         }
       } else if (dev.kind === 'switch') {
-        if (lower === 'switchport mode access' || lower === 'sw mode acc') { iface.mode = 'access'; handled = true; }
+        if (ifName.startsWith('Vlan') && tokens[0] === 'ip' && tokens[1].startsWith('add') && tokens[2] && tokens[3]) {
+          iface.ip = tokens[2];
+          iface.mask = tokens[3];
+          handled = true;
+        } else if (lower.startsWith('switchport trunk allowed vlan') && tokens[tokens.length - 1]) {
+          iface.allowedVlans = tokens[tokens.length - 1];
+          handled = true;
+        } else if (lower === 'switchport nonegotiate') { iface.nonegotiate = true; handled = true; }
+        else if (lower === 'switchport mode access' || lower === 'sw mode acc') { iface.mode = 'access'; handled = true; }
         else if (lower === 'switchport mode trunk' || lower === 'sw mode trunk') { iface.mode = 'trunk'; handled = true; }
         else if (lower.startsWith('switchport access vlan') || lower.startsWith('sw acc vlan')) {
           const vid = Number(tokens[tokens.length - 1]);
@@ -1260,20 +1910,45 @@ function executeCommand(lab, devices, deviceId, rawInput) {
       }
       return;
     }
+    if (lower === 'default-information originate' || lower === 'default-information originate always') {
+      dev.ospf.defaultOriginate = true;
+      return;
+    }
     if (tokens[0] === 'passive-interface' && tokens[1]) {
       const norm = normalizeInterfaceName(tokens[1]) || tokens[1];
       if (!dev.ospf.passive.includes(norm)) dev.ospf.passive.push(norm);
       return;
     }
-    dev.output.push('% In router OSPF mode use: router-id <ip>, network <net> <wild> area 0, passive-interface <if>');
+    dev.output.push('% In router OSPF mode use: router-id <ip>, network <net> <wild> area 0, passive-interface <if>, default-information originate');
     return;
   }
 
   /* Line VTY Config */
   if (dev.mode === 'line') {
+    const line = dev.lines[dev.currentLine] || dev.lines.vty;
+    const lineWords = cmd.split(/\s+/);
     if (lower === 'transport input ssh') { dev.vtyTransport = 'ssh'; return; }
-    if (lower === 'login local') { dev.output.push('Local VTY authentication enabled.'); return; }
-    dev.output.push('% In line VTY mode use: transport input ssh, login local, end');
+    if (lower === 'login local') { line.login = 'local'; dev.output.push('Local authentication enabled on this line.'); return; }
+    if (lower === 'login') { line.login = 'password'; return; }
+    if (tokens[0] === 'password' && lineWords[1]) { line.password = lineWords[lineWords.length - 1]; return; }
+    if (lower === 'logging synchronous') { line.loggingSync = true; return; }
+    if (tokens[0] === 'exec-timeout') { line.execTimeout = tokens.slice(1).join(' '); return; }
+    if (tokens[0] === 'access-class' && lineWords[1] && tokens[2] === 'in') {
+      line.accessClass = lineWords[1];
+      return;
+    }
+    dev.output.push('% In line mode use: password <pw>, login [local], logging synchronous, exec-timeout <m> <s>, access-class <acl> in, transport input ssh, end');
+    return;
+  }
+
+  /* Named ACL Config */
+  if (dev.mode === 'acl') {
+    if (/^(\d+\s+)?(permit|deny|remark)\b/.test(lower)) {
+      dev.acls[dev.currentAcl].push(lower.replace(/^\d+\s+/, ''));
+      return;
+    }
+    dev.output.push('% In ACL mode use: permit ... | deny ... (for example "permit 192.168.10.0 0.0.0.255"), exit');
+    return;
   }
 }
 
@@ -1297,7 +1972,8 @@ function handleShow(lab, devices, dev, args) {
   if (joined.startsWith('ipv6 int')) {
     Object.entries(dev.interfaces).forEach(([name, info]) => {
       dev.output.push(`${name} [${info.up ? 'up/up' : 'down/down'}]`);
-      if (info.ipv6) dev.output.push(`    FE80::1`, `    ${info.ipv6.toUpperCase()}`);
+      const linkLocal = info.linkLocal || (info.mac ? `fe80::${euiFromMac(info.mac)}` : 'fe80::1');
+      if (info.ipv6) dev.output.push(`    ${linkLocal.toUpperCase()}`, `    ${info.ipv6.toUpperCase()}`);
       else dev.output.push('    unassigned');
     });
     return;
@@ -1333,7 +2009,11 @@ function handleShow(lab, devices, dev, args) {
     if (trunks.length === 0) { dev.output.push('No active 802.1Q trunk ports configured.'); return; }
     dev.output.push('Port        Mode         Encapsulation  Status        Native vlan');
     trunks.forEach(([name, inf]) => {
-      dev.output.push(`${name.replace('GigabitEthernet', 'Gi').replace('Port-channel', 'Po').padEnd(12)}on           802.1q         trunking      ${inf.nativeVlan || 1}`);
+      dev.output.push(`${name.replace('GigabitEthernet', 'Gi').replace('Port-channel', 'Po').padEnd(12)}${inf.nonegotiate ? 'nonegotiate ' : 'on           '}802.1q         trunking      ${inf.nativeVlan || 1}`);
+    });
+    dev.output.push('', 'Port        Vlans allowed on trunk');
+    trunks.forEach(([name, inf]) => {
+      dev.output.push(`${name.replace('GigabitEthernet', 'Gi').replace('Port-channel', 'Po').padEnd(12)}${inf.allowedVlans || '1-4094'}`);
     });
     return;
   }
@@ -1392,6 +2072,32 @@ function handleShow(lab, devices, dev, args) {
     if (lab.id === 'lab-8-ospf' && dev.hostname === 'R1' && isOspfAdjacencyUp(dev)) {
       dev.output.push('O    192.168.20.0/24 [110/2] via 10.0.12.2, 00:01:12, GigabitEthernet0/1');
     }
+    if (lab.id === 'lab-16-ospf-default' && dev.hostname === 'R2' && isOspfAdjacencyUp(devices.R1) && devices.R1.ospf.defaultOriginate) {
+      dev.output.push('O*E2 0.0.0.0/0 [110/1] via 10.0.12.1, 00:00:21, GigabitEthernet0/1');
+    }
+    return;
+  }
+
+  if (joined.startsWith('ntp')) {
+    if (dev.ntpServers.length > 0) {
+      dev.output.push(`Clock is synchronized, stratum 3, reference is ${dev.ntpServers[0]}`, 'nominal freq is 250.0000 Hz, actual freq is 250.0000 Hz');
+    } else {
+      dev.output.push('Clock is unsynchronized, stratum 16, no reference clock');
+    }
+    return;
+  }
+
+  if (joined.startsWith('logging')) {
+    dev.output.push(`Syslog logging: enabled`, `    Trap logging: level ${dev.logTrap || 'informational'}`);
+    if (dev.logHosts.length === 0) dev.output.push('    No syslog hosts configured.');
+    dev.logHosts.forEach((h) => dev.output.push(`    Logging to ${h} (udp port 514)`));
+    dev.output.push(`    Timestamps: ${dev.timestamps ? 'datetime msec' : 'uptime (default)'}`);
+    return;
+  }
+
+  if (joined.startsWith('snmp')) {
+    if (dev.snmp.length === 0) { dev.output.push('%SNMP agent not enabled'); return; }
+    dev.snmp.forEach((c) => dev.output.push(`Community name: ${c.name}  Access: ${c.mode === 'rw' ? 'read-write' : 'read-only'}`));
     return;
   }
 
@@ -1405,7 +2111,7 @@ function handleShow(lab, devices, dev, args) {
     return;
   }
 
-  if (joined.startsWith('access-list')) {
+  if (joined.startsWith('access-list') || joined.startsWith('ip access')) {
     const keys = Object.keys(dev.acls || {});
     if (keys.length === 0) { dev.output.push('No access lists configured.'); return; }
     keys.forEach((id) => {
@@ -1429,12 +2135,31 @@ function handleShow(lab, devices, dev, args) {
 
   if (joined.startsWith('run')) {
     dev.output.push(`hostname ${dev.hostname}`);
+    if (dev.enableSecret) dev.output.push('enable secret 5 $1$mERr$hx5rVt7rPNoS4wqbXKX7m0');
+    if (dev.pwEncryption) dev.output.push('service password-encryption');
+    if (dev.timestamps) dev.output.push('service timestamps log datetime msec');
+    if (dev.domainLookup === false) dev.output.push('no ip domain-lookup');
+    Object.keys(dev.users).forEach((u) => dev.output.push(`username ${u} secret 5 $1$Xk3p$Qm1W0nN2yR8cT5vLZs9aB.`));
+    if (dev.banner) dev.output.push(`banner motd ^C${dev.banner}^C`);
+    dev.ntpServers.forEach((s) => dev.output.push(`ntp server ${s}`));
+    dev.logHosts.forEach((h) => dev.output.push(`logging host ${h}`));
+    if (dev.logTrap) dev.output.push(`logging trap ${dev.logTrap}`);
+    dev.snmp.forEach((c) => dev.output.push(`snmp-server community ${c.name} ${c.mode.toUpperCase()}`));
+    if (dev.defaultGateway) dev.output.push(`ip default-gateway ${dev.defaultGateway}`);
+    Object.entries(dev.acls || {}).forEach(([name, rules]) => {
+      if (/^\d+$/.test(name)) rules.forEach((r) => dev.output.push(`access-list ${name} ${r}`));
+      else {
+        dev.output.push(`ip access-list ${name}`);
+        rules.forEach((r) => dev.output.push(` ${r}`));
+      }
+    });
     if (dev.ipv6Routing) dev.output.push('ipv6 unicast-routing');
     if (dev.domainName) dev.output.push(`ip domain-name ${dev.domainName}`);
     if (dev.stp?.mode === 'rapid-pvst') dev.output.push('spanning-tree mode rapid-pvst');
     if (dev.dhcpSnooping?.enabled) dev.output.push('ip dhcp snooping', `ip dhcp snooping vlan ${dev.dhcpSnooping.vlans.join(',')}`);
     Object.entries(dev.interfaces).forEach(([name, inf]) => {
       dev.output.push(`interface ${name}`);
+      if (inf.desc) dev.output.push(` description ${inf.desc}`);
       if (inf.dot1q) dev.output.push(` encapsulation dot1Q ${inf.dot1q}`);
       if (inf.ip) dev.output.push(` ip address ${inf.ip} ${inf.mask}`);
       if (inf.ipv6) dev.output.push(` ipv6 address ${inf.ipv6}`);
@@ -1443,14 +2168,30 @@ function handleShow(lab, devices, dev, args) {
       if (inf.mode) dev.output.push(` switchport mode ${inf.mode}`);
       if (inf.mode === 'access' && inf.vlan) dev.output.push(` switchport access vlan ${inf.vlan}`);
       if (inf.mode === 'trunk' && inf.nativeVlan) dev.output.push(` switchport trunk native vlan ${inf.nativeVlan}`);
+      if (inf.mode === 'trunk' && inf.allowedVlans && inf.allowedVlans !== '1-4094') dev.output.push(` switchport trunk allowed vlan ${inf.allowedVlans}`);
+      if (inf.nonegotiate) dev.output.push(' switchport nonegotiate');
       if (inf.channelGroup) dev.output.push(` channel-group ${inf.channelGroup} mode ${inf.channelMode}`);
       if (inf.portSec) dev.output.push(` switchport port-security (max ${inf.maxMac}, ${inf.violation})`);
       if (inf.up === false) dev.output.push(' shutdown');
     });
+    const conLine = dev.lines.console;
+    if (conLine.password || conLine.login || conLine.loggingSync) {
+      dev.output.push('line con 0');
+      if (conLine.password) dev.output.push(dev.pwEncryption ? ' password 7 0822455D0A16' : ` password ${conLine.password}`);
+      if (conLine.loggingSync) dev.output.push(' logging synchronous');
+      if (conLine.login) dev.output.push(conLine.login === 'local' ? ' login local' : ' login');
+    }
+    const vtyLine = dev.lines.vty;
+    if (vtyLine.accessClass || vtyLine.password || dev.vtyTransport === 'ssh') {
+      dev.output.push('line vty 0 15');
+      if (vtyLine.accessClass) dev.output.push(` access-class ${vtyLine.accessClass} in`);
+      if (vtyLine.password) dev.output.push(dev.pwEncryption ? ' password 7 0822455D0A16' : ` password ${vtyLine.password}`);
+      if (dev.vtyTransport === 'ssh') dev.output.push(' transport input ssh');
+    }
     return;
   }
 
-  dev.output.push('% Try: show ip interface brief, show running-config, show vlan brief, show interfaces trunk, show etherchannel summary, show spanning-tree, show standby brief, show ip route, show ipv6 route');
+  dev.output.push('% Try: show ip interface brief, show running-config, show vlan brief, show interfaces trunk, show etherchannel summary, show spanning-tree, show standby brief, show ip route, show ipv6 route, show ip access-lists, show ntp status, show logging, show snmp');
 }
 
 /* =========================================================
@@ -1680,12 +2421,15 @@ export function renderLabWorkspace(container) {
     saveCompletedLabs(labRuntime.completedLabs);
   }
 
-  const labOptionsHtml = CCNA_LABS.map((item) => {
-    const doneMark = labRuntime.completedLabs.includes(item.id) ? ' [Done]' : '';
-    return `<option value="${item.id}" ${item.id === lab.id ? 'selected' : ''}>Lab ${item.number} (${item.level}): ${item.title}${doneMark}</option>`;
+  const labOptionsHtml = ['Basic', 'Intermediate', 'Advanced'].map((level) => {
+    const options = LABS_BY_LEVEL.filter((item) => item.level === level).map((item) => {
+      const doneMark = labRuntime.completedLabs.includes(item.id) ? ' [Done]' : '';
+      return `<option value="${item.id}" ${item.id === lab.id ? 'selected' : ''}>Lab ${item.number}: ${item.title}${doneMark}</option>`;
+    }).join('');
+    return options ? `<optgroup label="${level} labs">${options}</optgroup>` : '';
   }).join('');
 
-  const labIndex = CCNA_LABS.findIndex((l) => l.id === lab.id);
+  const labIndex = LABS_BY_LEVEL.findIndex((l) => l.id === lab.id);
 
   container.innerHTML = `
     <div class="lab-toolbar">
@@ -1695,7 +2439,7 @@ export function renderLabWorkspace(container) {
           ${labOptionsHtml}
         </select>
         <button type="button" class="key key--quiet" id="btn-lab-prev" ${labIndex === 0 ? 'disabled' : ''}>Prev lab</button>
-        <button type="button" class="key key--quiet" id="btn-lab-next" ${labIndex >= CCNA_LABS.length - 1 ? 'disabled' : ''}>Next lab</button>
+        <button type="button" class="key key--quiet" id="btn-lab-next" ${labIndex >= LABS_BY_LEVEL.length - 1 ? 'disabled' : ''}>Next lab</button>
       </div>
       <div class="view-header__actions">
         <span class="num-mono lab-progress-count">${labRuntime.completedLabs.length}/${CCNA_LABS.length} labs completed</span>
@@ -1796,13 +2540,13 @@ export function renderLabWorkspace(container) {
   });
   document.getElementById('btn-lab-prev')?.addEventListener('click', () => {
     if (labIndex > 0) {
-      loadLab(CCNA_LABS[labIndex - 1].id);
+      loadLab(LABS_BY_LEVEL[labIndex - 1].id);
       renderLabWorkspace(container);
     }
   });
   document.getElementById('btn-lab-next')?.addEventListener('click', () => {
-    if (labIndex < CCNA_LABS.length - 1) {
-      loadLab(CCNA_LABS[labIndex + 1].id);
+    if (labIndex < LABS_BY_LEVEL.length - 1) {
+      loadLab(LABS_BY_LEVEL[labIndex + 1].id);
       renderLabWorkspace(container);
     }
   });

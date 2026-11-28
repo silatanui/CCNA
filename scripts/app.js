@@ -6,6 +6,9 @@ import {
   CCNA_FLASHCARDS
 } from '../data/questions.js';
 import { renderLabWorkspace, CCNA_LABS } from './lab-sim.js';
+import { PRIMER_MODULES } from '../data/primer.js';
+import { PRIMER_MEDIA } from '../data/primer-media.js';
+import { CCST_DOMAINS, CCST_QUESTIONS } from '../data/ccst-questions.js';
 
 const STORAGE_KEY = 'ccna_workbench_v1';
 
@@ -51,15 +54,88 @@ function saveProgress() {
   }
 }
 
+const PRIMER_STORAGE_KEY = 'ccna_primer_v1';
+
+function loadPrimerProgress() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PRIMER_STORAGE_KEY) || 'null');
+    if (parsed && parsed.answers && typeof parsed.answers === 'object') return parsed;
+  } catch {
+    /* corrupt or unavailable storage: start fresh */
+  }
+  return { answers: {} };
+}
+
+const primerProgress = loadPrimerProgress();
+
+function savePrimerProgress() {
+  try {
+    localStorage.setItem(PRIMER_STORAGE_KEY, JSON.stringify(primerProgress));
+  } catch {
+    /* storage unavailable; keep running in memory */
+  }
+}
+
+const CCST_STORAGE_KEY = 'ccna_ccst_v1';
+
+function loadCcstProgress() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CCST_STORAGE_KEY) || 'null');
+    if (parsed && parsed.answers && typeof parsed.answers === 'object') return parsed;
+  } catch {
+    /* corrupt or unavailable storage: start fresh */
+  }
+  return { answers: {} };
+}
+
+const ccstProgress = loadCcstProgress();
+
+function saveCcstProgress() {
+  try {
+    localStorage.setItem(CCST_STORAGE_KEY, JSON.stringify(ccstProgress));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+const PRACTICE_MAX_QUESTIONS = 40;
+
 const appState = {
-  view: 'overview',
+  track: 'ccna', // 'ccna' | 'ccst'
+  view: 'home',  // 'home' | 'overview' | 'primer' | 'practice' | 'ccst' | 'lab' | 'exam' | 'subnet' | 'flashcards' | 'resources'
+  primer: { moduleId: null, mode: 'lessons', quizIndex: 0, draft: {}, showResults: false },
+  ccst: {
+    status: 'topics', // 'topics' | 'running' | 'report'
+    domain: 'all',
+    limit: 20,
+    title: '',
+    questions: [],
+    index: 0,
+    responses: {}, // { [qId]: number }
+    lastReport: null
+  },
+  ccstExam: {
+    status: 'idle', // 'idle' | 'running' | 'report'
+    questions: [],
+    index: 0,
+    responses: {}, // { [qId]: number }
+    flagged: new Set(),
+    endsAt: 0,
+    secondsLeft: 0,
+    timerId: null,
+    lastReport: null
+  },
   practice: {
+    status: 'topics', // 'topics' | 'running' | 'report'
     domain: 'all',
     level: 'all',
     queue: 'all',
-    order: CCNA_QUESTIONS.map((q) => q.id),
+    limit: 20,
+    title: '',
+    questions: [],
     index: 0,
-    draftSelection: []
+    responses: {}, // { [qId]: number[] }
+    lastReport: null
   },
   exam: {
     status: 'setup', // 'setup' | 'running' | 'report'
@@ -126,8 +202,17 @@ function shuffleArray(arr) {
 }
 
 function syncUrlState() {
+  if (appState.view === 'home') {
+    window.history.replaceState(null, '', window.location.pathname);
+    return;
+  }
   const params = new URLSearchParams();
+  params.set('track', appState.track);
   params.set('view', appState.view);
+  if (appState.view === 'primer' && appState.primer.moduleId) {
+    params.set('module', appState.primer.moduleId);
+    if (appState.primer.mode === 'quiz') params.set('mode', 'quiz');
+  }
   if (appState.view === 'practice') {
     if (appState.practice.domain !== 'all') params.set('domain', appState.practice.domain);
     if (appState.practice.level !== 'all') params.set('level', appState.practice.level);
@@ -139,10 +224,33 @@ function syncUrlState() {
 
 function readUrlState() {
   const params = new URLSearchParams(window.location.search);
+  const track = params.get('track');
   const view = params.get('view');
-  const validViews = ['overview', 'practice', 'lab', 'exam', 'subnet', 'flashcards', 'resources'];
+  const validViews = ['home', 'overview', 'primer', 'practice', 'ccst', 'lab', 'exam', 'subnet', 'flashcards', 'resources'];
+
+  if (track === 'ccst' || track === 'ccna') {
+    appState.track = track;
+    if (!view) {
+      appState.view = track === 'ccst' ? 'ccst' : 'overview';
+    }
+  }
   if (view && validViews.includes(view)) {
     appState.view = view;
+    if (!track) {
+      appState.track = view === 'ccst' ? 'ccst' : 'ccna';
+    }
+  }
+  const moduleParam = params.get('module');
+  if (moduleParam && PRIMER_MODULES.some((m) => m.id === moduleParam)) {
+    appState.primer.moduleId = moduleParam;
+    const modeParam = params.get('mode');
+    if (modeParam === 'quiz') {
+      appState.primer.mode = 'quiz';
+      const mod = PRIMER_MODULES.find((m) => m.id === moduleParam);
+      if (mod && primerStats(mod).done) {
+        appState.primer.showResults = true;
+      }
+    }
   }
   const domain = params.get('domain');
   if (domain && (domain === 'all' || domainMap[domain])) {
@@ -156,13 +264,64 @@ function readUrlState() {
   if (queue && ['all', 'cli', 'missed', 'flagged'].includes(queue)) {
     appState.practice.queue = queue;
   }
+  if (appState.view === 'practice' && (domain || level || queue)) {
+    startPracticeSession({
+      domain: appState.practice.domain,
+      level: appState.practice.level,
+      queue: appState.practice.queue,
+      limit: PRACTICE_MAX_QUESTIONS,
+      shuffle: appState.practice.domain === 'all'
+    });
+  }
 }
 
 /* =========================================================
- * Navigation & View Switching
+ * Navigation, Track Switching & View Switching
  * ========================================================= */
+function applyTrack(track) {
+  appState.track = track === 'ccst' ? 'ccst' : 'ccna';
+  const isCcst = appState.track === 'ccst';
+
+  const codeEl = document.getElementById('brand-code');
+  const nameEl = document.getElementById('brand-name');
+  const crumbTrackEl = document.getElementById('crumb-track');
+  if (codeEl) codeEl.textContent = isCcst ? '100-150' : '200-301';
+  if (nameEl) nameEl.textContent = isCcst ? 'CCST Workbench' : 'CCNA Workbench';
+  if (crumbTrackEl) crumbTrackEl.textContent = isCcst ? 'CCST 100-150' : 'CCNA 200-301';
+
+  document.querySelectorAll('[data-tracks]').forEach((el) => {
+    const allowed = el.dataset.tracks.split(/\s+/);
+    el.hidden = !allowed.includes(appState.track);
+  });
+
+  if (appState.view === 'home') {
+    document.title = 'Cisco Networking Revision Hub — CCST 100-150 & CCNA 200-301';
+  } else {
+    document.title = isCcst ? 'CCST Networking (100-150) Workbench' : 'CCNA 200-301 Exam Workbench';
+  }
+}
+
+function renderHome() {
+  const ccstDone = CCST_QUESTIONS.filter((q) => ccstProgress.answers[q.id]?.correct).length;
+  const ccnaDone = CCNA_QUESTIONS.filter((q) => progress.answers[q.id]?.correct).length;
+  const ccstEl = document.getElementById('hub-ccst-progress');
+  const ccnaEl = document.getElementById('hub-ccna-progress');
+  if (ccstEl) ccstEl.textContent = `${ccstDone}/${CCST_QUESTIONS.length} mastered`;
+  if (ccnaEl) ccnaEl.textContent = `${ccnaDone}/${CCNA_QUESTIONS.length} mastered`;
+
+  const ccstMeter = document.getElementById('hub-ccst-meter');
+  const ccnaMeter = document.getElementById('hub-ccna-meter');
+  if (ccstMeter) ccstMeter.style.width = `${CCST_QUESTIONS.length ? (ccstDone / CCST_QUESTIONS.length) * 100 : 0}%`;
+  if (ccnaMeter) ccnaMeter.style.width = `${CCNA_QUESTIONS.length ? (ccnaDone / CCNA_QUESTIONS.length) * 100 : 0}%`;
+}
+
 function switchView(viewId) {
   appState.view = viewId;
+  const isHome = viewId === 'home';
+  document.body.classList.toggle('is-landing', isHome);
+
+  applyTrack(appState.track);
+
   document.querySelectorAll('.nav-tab').forEach((tab) => {
     const active = tab.dataset.view === viewId;
     tab.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -170,10 +329,17 @@ function switchView(viewId) {
   document.querySelectorAll('.view-panel').forEach((panel) => {
     panel.hidden = panel.id !== `view-${viewId}`;
   });
+  const titleEl = document.getElementById('navbar-title');
+  const activeLabel = document.querySelector(`.nav-tab[data-view="${viewId}"] .nav-tab__label`);
+  if (titleEl && activeLabel) titleEl.textContent = activeLabel.textContent;
   syncUrlState();
+  updateTopbarMetrics();
 
+  if (isHome) renderHome();
   if (viewId === 'overview') renderOverview();
+  if (viewId === 'primer') renderPrimer();
   if (viewId === 'practice') renderPractice();
+  if (viewId === 'ccst') renderCcst();
   if (viewId === 'lab') renderLabWorkspace(document.getElementById('lab-workspace-root'));
   if (viewId === 'exam') renderExam();
   if (viewId === 'subnet') renderSubnetLab();
@@ -182,7 +348,8 @@ function switchView(viewId) {
 }
 
 function updateTopbarMetrics() {
-  const entries = Object.values(progress.answers);
+  const isCcst = appState.track === 'ccst';
+  const entries = isCcst ? Object.values(ccstProgress.answers) : Object.values(progress.answers);
   const attempted = entries.length;
   const correct = entries.filter((e) => e.correct).length;
   const pct = attempted > 0 ? Math.round((correct / attempted) * 100) : 0;
@@ -190,8 +357,34 @@ function updateTopbarMetrics() {
   const accEl = document.getElementById('topbar-accuracy');
   if (accEl) accEl.textContent = `${pct}%`;
 
+  const total = isCcst ? CCST_QUESTIONS.length : CCNA_QUESTIONS.length;
+  const missed = attempted - correct;
+  const setText = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  };
+  setText('side-mastered', `${correct}/${total}`);
+  setText('side-missed', String(missed));
+  setText('side-flagged', isCcst ? '—' : String(progress.flagged.length));
+  const okBar = document.getElementById('side-meter-ok');
+  const badBar = document.getElementById('side-meter-bad');
+  if (okBar) okBar.style.width = `${total ? (correct / total) * 100 : 0}%`;
+  if (badBar) badBar.style.width = `${total ? (missed / total) * 100 : 0}%`;
+  document.getElementById('side-meter')?.setAttribute('aria-label', `${correct} correct, ${missed} missed, ${total - attempted} unanswered`);
+
+  setText('navbar-accuracy', `${pct}%`);
+  setText('navbar-missed-count', String(missed));
+  const navMissed = document.getElementById('navbar-drill-missed');
+  if (navMissed) navMissed.disabled = missed === 0;
+
   const pracCount = document.getElementById('nav-count-practice');
   if (pracCount) pracCount.textContent = String(CCNA_QUESTIONS.length);
+
+  const ccstCount = document.getElementById('nav-count-ccst');
+  if (ccstCount) ccstCount.textContent = String(CCST_QUESTIONS.length);
+
+  const primerCount = document.getElementById('nav-count-primer');
+  if (primerCount) primerCount.textContent = String(PRIMER_MODULES.length);
 
   const labCount = document.getElementById('nav-count-labs');
   if (labCount) labCount.textContent = String(CCNA_LABS.length);
@@ -203,8 +396,107 @@ function updateTopbarMetrics() {
 /* =========================================================
  * VIEW 1: STUDY MAP (OVERVIEW)
  * ========================================================= */
+const EXAM_TARGET_PCT = 82.5;
+
+function meterHtml(ok, bad, total, withTarget = false) {
+  const okPct = total ? (ok / total) * 100 : 0;
+  const badPct = total ? (bad / total) * 100 : 0;
+  const label = `${ok} correct, ${bad} missed, ${Math.max(total - ok - bad, 0)} unanswered`;
+  return `
+    <div class="meter" role="img" aria-label="${label}">
+      <span class="meter__ok" style="width:${okPct.toFixed(1)}%"></span>
+      <span class="meter__bad" style="width:${badPct.toFixed(1)}%"></span>
+      ${withTarget ? `<span class="meter__target" style="left:${EXAM_TARGET_PCT}%"></span>` : ''}
+    </div>`;
+}
+
+function renderReadiness() {
+  const panel = document.getElementById('readiness-panel');
+  if (!panel) return;
+
+  const domainStats = CCNA_DOMAINS.map((dom) => {
+    const qs = CCNA_QUESTIONS.filter((q) => q.domain === dom.id);
+    const att = qs.filter((q) => progress.answers[q.id]);
+    const cor = att.filter((q) => progress.answers[q.id].correct).length;
+    return { dom, total: qs.length, attempted: att.length, correct: cor, missed: att.length - cor };
+  });
+
+  const totalWeight = CCNA_DOMAINS.reduce((s, d) => s + d.weight, 0) || 100;
+  const readiness = domainStats.reduce(
+    (s, d) => s + (d.total ? (d.correct / d.total) * d.dom.weight : 0),
+    0
+  ) / totalWeight * 100;
+  const attemptedAll = domainStats.reduce((s, d) => s + d.attempted, 0);
+  const rounded = Math.round(readiness);
+
+  let stateClass = 'is-muted';
+  let stateText = 'Not started';
+  if (attemptedAll > 0) {
+    if (readiness >= EXAM_TARGET_PCT) {
+      stateClass = 'is-pass';
+      stateText = 'On target for 825+';
+    } else {
+      stateClass = readiness >= 55 ? 'is-warn' : 'is-fail';
+      stateText = `${Math.ceil(EXAM_TARGET_PCT - readiness)} points to target`;
+    }
+  }
+
+  const R = 58;
+  const C = 2 * Math.PI * R;
+  const offset = C * (1 - Math.min(readiness, 100) / 100);
+  const targetAngle = (EXAM_TARGET_PCT / 100) * 360;
+
+  const rows = domainStats.map(({ dom, total, attempted, correct, missed }) => {
+    const acc = attempted ? Math.round((correct / attempted) * 100) : null;
+    return `
+      <li class="dom-row">
+        <div class="dom-row__head">
+          <span class="dom-row__name">${escapeHtml(dom.name)}</span>
+          <span class="dom-row__meta num-mono">${dom.weight}% of exam</span>
+        </div>
+        ${meterHtml(correct, missed, total, true)}
+        <div class="dom-row__foot num-mono">
+          <span>${correct}/${total} mastered</span>
+          <span>${acc === null ? 'no attempts' : `${acc}% accuracy`}</span>
+        </div>
+      </li>`;
+  }).join('');
+
+  panel.innerHTML = `
+    <div class="readiness__gauge">
+      <div class="gauge ${stateClass}">
+        <svg viewBox="0 0 140 140" aria-hidden="true">
+          <circle class="gauge__track" cx="70" cy="70" r="${R}" />
+          <circle class="gauge__value" cx="70" cy="70" r="${R}"
+            stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"
+            transform="rotate(-90 70 70)" />
+          <line class="gauge__target" x1="70" y1="3" x2="70" y2="19" transform="rotate(${targetAngle} 70 70)" />
+        </svg>
+        <div class="gauge__center">
+          <div class="gauge__num">${rounded}<span>%</span></div>
+          <div class="gauge__cap">weighted readiness</div>
+        </div>
+      </div>
+      <div class="gauge__state ${stateClass}">${stateText}</div>
+      <p class="gauge__note">Mastered questions weighted by each domain's share of the exam. Tick marks the 82.5% target.</p>
+    </div>
+    <div class="readiness__domains">
+      <div class="readiness__head">
+        <h2 class="section-block__title">Readiness by domain</h2>
+        <ul class="legend" aria-label="Chart legend">
+          <li><span class="legend__sw legend__sw--ok"></span>Correct</li>
+          <li><span class="legend__sw legend__sw--bad"></span>Missed</li>
+          <li><span class="legend__sw legend__sw--none"></span>Unanswered</li>
+          <li><span class="legend__sw legend__sw--target"></span>82.5% target</li>
+        </ul>
+      </div>
+      <ul class="dom-rows">${rows}</ul>
+    </div>`;
+}
+
 function renderOverview() {
   updateTopbarMetrics();
+  renderReadiness();
 
   const totalQ = CCNA_QUESTIONS.length;
   const entries = Object.entries(progress.answers);
@@ -237,6 +529,7 @@ function renderOverview() {
           <h3 class="progression-step__title">${escapeHtml(tier.label)}</h3>
           <p class="progression-step__desc">${escapeHtml(tier.description)}</p>
         </div>
+        ${meterHtml(done, qs.filter((q) => progress.answers[q.id] && !progress.answers[q.id].correct).length, qs.length)}
         <div class="progression-step__foot">
           <span class="num-mono">${done}/${qs.length} mastered (${pct}%)</span>
           <button type="button" class="key key--quiet" data-jump-level="${tier.id}">Drill ${escapeHtml(tier.label.toLowerCase())}</button>
@@ -247,12 +540,13 @@ function renderOverview() {
 
   progGrid.querySelectorAll('[data-jump-level]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      appState.practice.domain = 'all';
-      appState.practice.level = btn.dataset.jumpLevel;
-      appState.practice.queue = 'all';
-      appState.practice.index = 0;
-      appState.practice.draftSelection = [];
-      syncPracticeControls();
+      startPracticeSession({
+        domain: 'all',
+        level: btn.dataset.jumpLevel,
+        queue: 'all',
+        limit: PRACTICE_MAX_QUESTIONS,
+        shuffle: true
+      });
       switchView('practice');
     });
   });
@@ -287,7 +581,12 @@ function renderOverview() {
           <div class="domain-summary">${escapeHtml(dom.summary)}</div>
         </td>
         <td data-label="Weight"><span class="num-mono">${dom.weight}%</span></td>
-        <td data-label="Completed"><span class="num-mono">${att.length}/${qs.length}</span></td>
+        <td data-label="Completed">
+          <div class="cell-meter">
+            <span class="num-mono">${att.length}/${qs.length}</span>
+            ${meterHtml(cor, att.length - cor, qs.length)}
+          </div>
+        </td>
         <td data-label="Accuracy"><span class="num-mono">${pct === null ? '—' : `${pct}%`}</span></td>
         <td data-label="Status">${statusHtml}</td>
         <td data-label="Drill by tier">
@@ -303,25 +602,23 @@ function renderOverview() {
 
   tbody.querySelectorAll('[data-drill-domain]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      appState.practice.domain = btn.dataset.drillDomain;
-      appState.practice.level = btn.dataset.drillLevel;
-      appState.practice.queue = 'all';
-      appState.practice.index = 0;
-      appState.practice.draftSelection = [];
-      syncPracticeControls();
+      startPracticeSession({
+        domain: btn.dataset.drillDomain,
+        level: btn.dataset.drillLevel,
+        queue: 'all',
+        limit: PRACTICE_MAX_QUESTIONS,
+        shuffle: false
+      });
       switchView('practice');
     });
   });
 }
 
 /* =========================================================
- * VIEW 2: PRACTICE QUIZ WORKBENCH
+ * VIEW 2: PRACTICE QUIZ WORKBENCH (by topic, max 40, end results)
  * ========================================================= */
-function getFilteredPracticeQuestions() {
-  const { domain, level, queue, order } = appState.practice;
-  return order
-    .map((id) => questionMap[id])
-    .filter(Boolean)
+function getPracticePool(domain, level, queue) {
+  return CCNA_QUESTIONS
     .filter((q) => (domain === 'all' ? true : q.domain === domain))
     .filter((q) => (level === 'all' ? true : q.level === level))
     .filter((q) => {
@@ -332,54 +629,249 @@ function getFilteredPracticeQuestions() {
     });
 }
 
-function syncPracticeControls() {
-  const domainSel = document.getElementById('filter-domain');
-  if (domainSel) domainSel.value = appState.practice.domain;
+function buildPracticeTitle(domain, level, queue) {
+  if (queue === 'cli') return 'Packet Tracer CLI';
+  if (queue === 'missed') return 'Missed questions';
+  if (queue === 'flagged') return 'Flagged questions';
+  const domName = domain === 'all' ? 'Mixed review' : (domainMap[domain]?.name || 'Practice');
+  return level === 'all' ? domName : `${domName} (${formatLevel(level)})`;
+}
 
-  document.querySelectorAll('#filter-level-tray .tray__btn').forEach((btn) => {
-    btn.setAttribute('aria-pressed', btn.dataset.level === appState.practice.level ? 'true' : 'false');
+function startPracticeSession({ domain = 'all', level = 'all', queue = 'all', limit = PRACTICE_MAX_QUESTIONS, shuffle = false, title = '', customQuestions = null } = {}) {
+  const cap = Math.min(limit, PRACTICE_MAX_QUESTIONS);
+  let pool = customQuestions ? [...customQuestions] : getPracticePool(domain, level, queue);
+  if (shuffle) pool = shuffleArray(pool);
+  const questions = pool.slice(0, cap);
+
+  appState.practice.domain = domain;
+  appState.practice.level = level;
+  appState.practice.queue = queue;
+  appState.practice.limit = cap;
+  appState.practice.title = title || buildPracticeTitle(domain, level, queue);
+  appState.practice.questions = questions;
+  appState.practice.index = 0;
+  appState.practice.responses = {};
+  appState.practice.lastReport = null;
+  appState.practice.status = 'running';
+}
+
+function togglePracticeOption(q, idx) {
+  const cur = appState.practice.responses[q.id] || [];
+  let next;
+  if (q.type === 'multi') {
+    if (cur.includes(idx)) {
+      next = cur.filter((v) => v !== idx);
+    } else if (cur.length < q.answer.length) {
+      next = [...cur, idx];
+    } else {
+      next = [...cur.slice(1), idx];
+    }
+  } else {
+    next = [idx];
+  }
+  appState.practice.responses[q.id] = next;
+  renderPractice();
+}
+
+function finishPracticeQuiz() {
+  const qs = appState.practice.questions;
+  const answeredCount = qs.filter((q) => (appState.practice.responses[q.id] || []).length > 0).length;
+  if (answeredCount < qs.length) {
+    const ok = window.confirm(`You have answered ${answeredCount} of ${qs.length} questions. Finish and see results now?`);
+    if (!ok) return;
+  }
+
+  let correct = 0;
+  const items = qs.map((q) => {
+    const picked = appState.practice.responses[q.id] || [];
+    const ok = picked.length > 0 && arraysEqualSorted(picked, q.answer);
+    if (ok) correct += 1;
+    if (picked.length > 0) {
+      progress.answers[q.id] = { selected: [...picked], correct: ok };
+    }
+    return { q, picked, ok };
   });
 
-  document.querySelectorAll('#filter-queue-tray .tray__btn').forEach((btn) => {
-    btn.setAttribute('aria-pressed', btn.dataset.queue === appState.practice.queue ? 'true' : 'false');
+  saveProgress();
+  appState.practice.lastReport = { correct, total: qs.length, items };
+  appState.practice.status = 'report';
+  renderPractice();
+  window.scrollTo({ top: 0 });
+}
+
+const PRACTICE_TOPIC_MEDIA = {
+  fundamentals: 'topic-fundamentals',
+  access: 'topic-access',
+  connectivity: 'topic-connectivity',
+  services: 'topic-services',
+  security: 'topic-security',
+  automation: 'topic-automation'
+};
+
+function renderPracticeTopics(root, headerActions) {
+  headerActions.innerHTML = '';
+  const level = appState.practice.level;
+
+  const topicCards = CCNA_DOMAINS.map((dom) => {
+    const qs = getPracticePool(dom.id, level, 'all');
+    const mastered = qs.filter((q) => progress.answers[q.id]?.correct).length;
+    const attempted = qs.filter((q) => progress.answers[q.id]).length;
+    const media = PRIMER_MEDIA[PRACTICE_TOPIC_MEDIA[dom.id]];
+    let status = '<span class="status-text status-text--muted">Not started</span>';
+    if (attempted > 0) {
+      const pct = Math.round((mastered / qs.length) * 100);
+      status = mastered === qs.length
+        ? `<span class="status-text status-text--pass">${mastered}/${qs.length} mastered</span>`
+        : `<span class="status-text status-text--warn">${mastered}/${qs.length} mastered (${pct}%)</span>`;
+    }
+    return `
+      <article class="cut practice-topic-card">
+        <div class="practice-topic-card__cover">
+          ${media ? `<img src="${escapeHtml(media.src)}" alt="${escapeHtml(dom.name)}" loading="lazy" />` : ''}
+        </div>
+        <div class="practice-topic-card__body">
+          <div class="practice-topic-card__meta num-mono">${dom.weight}% of exam · ${qs.length} questions</div>
+          <h2 class="practice-topic-card__title">${escapeHtml(dom.name)}</h2>
+          <p class="practice-topic-card__desc">${escapeHtml(dom.summary)}</p>
+          <div class="practice-topic-card__foot">
+            ${status}
+            <button type="button" class="key key--primary" data-start-topic="${dom.id}" ${qs.length === 0 ? 'disabled' : ''}>Start quiz</button>
+          </div>
+        </div>
+      </article>
+    `;
+  }).join('');
+
+  const cliCount = Math.min(getPracticePool('all', level, 'cli').length, PRACTICE_MAX_QUESTIONS);
+  const missedCount = Math.min(getPracticePool('all', 'all', 'missed').length, PRACTICE_MAX_QUESTIONS);
+  const flaggedCount = Math.min(getPracticePool('all', 'all', 'flagged').length, PRACTICE_MAX_QUESTIONS);
+
+  root.innerHTML = `
+    <div class="practice-picker-bar">
+      <div class="tray" role="group" aria-label="Filter topics by difficulty" id="practice-tier-tray">
+        <button type="button" class="tray__btn" data-practice-tier="all" aria-pressed="${level === 'all' ? 'true' : 'false'}">All tiers</button>
+        <button type="button" class="tray__btn" data-practice-tier="basic" aria-pressed="${level === 'basic' ? 'true' : 'false'}">Basic</button>
+        <button type="button" class="tray__btn" data-practice-tier="intermediate" aria-pressed="${level === 'intermediate' ? 'true' : 'false'}">Intermediate</button>
+        <button type="button" class="tray__btn" data-practice-tier="advanced" aria-pressed="${level === 'advanced' ? 'true' : 'false'}">Advanced</button>
+      </div>
+      <span class="num-mono practice-picker-bar__note">Max ${PRACTICE_MAX_QUESTIONS} questions per quiz</span>
+    </div>
+
+    <div class="practice-topic-grid">${topicCards}</div>
+
+    <div class="cut practice-mixed">
+      <div class="practice-mixed__section">
+        <div>
+          <h2 class="section-block__title">Mixed review across all 6 topics</h2>
+          <p class="view-header__desc">Pick a manageable session size up to ${PRACTICE_MAX_QUESTIONS} questions.</p>
+        </div>
+        <div class="practice-mixed__actions">
+          <button type="button" class="key key--quiet" data-start-mixed="20">20 questions</button>
+          <button type="button" class="key key--quiet" data-start-mixed="30">30 questions</button>
+          <button type="button" class="key key--primary" data-start-mixed="40">40 questions (max)</button>
+        </div>
+      </div>
+
+      <div class="practice-mixed__section practice-mixed__queues">
+        <span class="practice-mixed__label">Focused queues (max ${PRACTICE_MAX_QUESTIONS}):</span>
+        <div class="practice-mixed__actions">
+          <button type="button" class="key key--quiet" data-start-queue="cli" ${cliCount === 0 ? 'disabled' : ''}>Packet Tracer CLI (${cliCount})</button>
+          <button type="button" class="key key--quiet" data-start-queue="missed" ${missedCount === 0 ? 'disabled' : ''}>Missed (${missedCount})</button>
+          <button type="button" class="key key--quiet" data-start-queue="flagged" ${flaggedCount === 0 ? 'disabled' : ''}>Flagged (${flaggedCount})</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  root.querySelectorAll('[data-practice-tier]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.practice.level = btn.dataset.practiceTier;
+      renderPractice();
+    });
+  });
+
+  root.querySelectorAll('[data-start-topic]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      startPracticeSession({
+        domain: btn.dataset.startTopic,
+        level: appState.practice.level,
+        queue: 'all',
+        limit: PRACTICE_MAX_QUESTIONS,
+        shuffle: false
+      });
+      syncUrlState();
+      renderPractice();
+      window.scrollTo({ top: 0 });
+    });
+  });
+
+  root.querySelectorAll('[data-start-mixed]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const lim = Number(btn.dataset.startMixed);
+      startPracticeSession({
+        domain: 'all',
+        level: appState.practice.level,
+        queue: 'all',
+        limit: lim,
+        shuffle: true
+      });
+      syncUrlState();
+      renderPractice();
+      window.scrollTo({ top: 0 });
+    });
+  });
+
+  root.querySelectorAll('[data-start-queue]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const qType = btn.dataset.startQueue;
+      startPracticeSession({
+        domain: 'all',
+        level: qType === 'cli' ? appState.practice.level : 'all',
+        queue: qType,
+        limit: PRACTICE_MAX_QUESTIONS,
+        shuffle: true
+      });
+      syncUrlState();
+      renderPractice();
+      window.scrollTo({ top: 0 });
+    });
   });
 }
 
-function renderPractice() {
-  syncPracticeControls();
-  updateTopbarMetrics();
-
-  const list = getFilteredPracticeQuestions();
-  const stage = document.getElementById('practice-stage');
-  const rail = document.getElementById('practice-rail');
+function renderPracticeRunning(root, headerActions) {
+  const list = appState.practice.questions;
 
   if (list.length === 0) {
-    let emptyTitle = 'No questions match these filters';
-    let emptyDesc = 'Reset your domain, tier, or queue filter to return to the full 60-question CCNA 200-301 bank.';
+    headerActions.innerHTML = '<button type="button" class="key key--quiet" id="btn-practice-topics">All topics</button>';
+    document.getElementById('btn-practice-topics')?.addEventListener('click', () => {
+      appState.practice.status = 'topics';
+      appState.practice.domain = 'all';
+      appState.practice.queue = 'all';
+      syncUrlState();
+      renderPractice();
+    });
+
+    let emptyTitle = 'No questions match this selection';
+    let emptyDesc = 'Return to the topic list to pick a CCNA topic or adjust your tier filter.';
     if (appState.practice.queue === 'missed') {
       emptyTitle = 'Your missed queue is clear';
-      emptyDesc = 'Any question you answer incorrectly during practice will automatically collect here for targeted review.';
+      emptyDesc = 'Any question you miss after submitting a quiz will collect here for targeted review.';
     } else if (appState.practice.queue === 'flagged') {
       emptyTitle = 'No flagged questions yet';
-      emptyDesc = 'Press F or use the Flag button on any tricky IOS output or routing question to bookmark it here.';
+      emptyDesc = 'Press F or use the Flag button during any quiz to bookmark tricky questions here.';
     }
-    stage.innerHTML = `
-      <div class="empty-state">
+    root.innerHTML = `
+      <div class="cut empty-state">
         <h2 class="empty-state__title">${escapeHtml(emptyTitle)}</h2>
         <p class="empty-state__desc">${escapeHtml(emptyDesc)}</p>
-        <button type="button" class="key key--primary" id="btn-clear-practice-filters">Show all questions</button>
+        <button type="button" class="key key--primary" id="btn-back-to-topics">Back to topics</button>
       </div>
     `;
-    rail.innerHTML = `
-      <h2 class="quiz-rail__title">Question navigator</h2>
-      <p class="quiz-rail__meta">0 questions in current view.</p>
-    `;
-    document.getElementById('btn-clear-practice-filters')?.addEventListener('click', () => {
+    document.getElementById('btn-back-to-topics')?.addEventListener('click', () => {
+      appState.practice.status = 'topics';
       appState.practice.domain = 'all';
-      appState.practice.level = 'all';
       appState.practice.queue = 'all';
-      appState.practice.index = 0;
-      appState.practice.draftSelection = [];
+      syncUrlState();
       renderPractice();
     });
     return;
@@ -390,10 +882,25 @@ function renderPractice() {
   }
 
   const q = list[appState.practice.index];
-  const saved = progress.answers[q.id] || null;
+  const selected = appState.practice.responses[q.id] || [];
   const isFlagged = progress.flagged.includes(q.id);
-  const selected = saved ? saved.selected : appState.practice.draftSelection;
   const dom = domainMap[q.domain];
+  const answeredCount = list.filter((item) => (appState.practice.responses[item.id] || []).length > 0).length;
+  const isLast = appState.practice.index === list.length - 1;
+
+  headerActions.innerHTML = `
+    <button type="button" class="key key--quiet" id="btn-practice-topics">All topics</button>
+    <button type="button" class="key key--primary" id="btn-finish-practice">Finish quiz (${answeredCount}/${list.length})</button>
+  `;
+  document.getElementById('btn-practice-topics')?.addEventListener('click', () => {
+    if (answeredCount > 0 && !window.confirm('Leave this quiz in progress and return to topics?')) return;
+    appState.practice.status = 'topics';
+    appState.practice.domain = 'all';
+    appState.practice.queue = 'all';
+    syncUrlState();
+    renderPractice();
+  });
+  document.getElementById('btn-finish-practice')?.addEventListener('click', finishPracticeQuiz);
 
   const cliHtml = q.cli
     ? `
@@ -410,180 +917,229 @@ function renderPractice() {
   const optionsHtml = q.options
     .map((opt, i) => {
       const isPicked = selected.includes(i);
-      const isRight = q.answer.includes(i);
-      let cls = 'option-btn';
-      let stateText = '';
-
-      if (saved) {
-        if (isRight) {
-          cls += ' is-correct';
-          stateText = isPicked ? 'Correct' : 'Expected';
-        } else if (isPicked && !isRight) {
-          cls += ' is-wrong';
-          stateText = 'Incorrect';
-        }
-      } else if (isPicked) {
-        cls += ' is-selected';
-      }
-
       return `
-        <button type="button" class="${cls}" data-opt-index="${i}" ${saved ? 'disabled' : ''} aria-pressed="${isPicked ? 'true' : 'false'}">
+        <button type="button" class="option-btn ${isPicked ? 'is-selected' : ''}" data-opt-index="${i}" aria-pressed="${isPicked ? 'true' : 'false'}">
           <span class="option-btn__key">${i + 1}</span>
           <span class="option-btn__text">${escapeHtml(opt)}</span>
-          <span class="option-btn__state">${stateText}</span>
+          <span class="option-btn__state">${isPicked ? 'Selected' : ''}</span>
         </button>
       `;
     })
     .join('');
 
-  const explanationHtml = saved
-    ? `
-      <div class="explanation-box ${saved.correct ? 'explanation-box--pass' : 'explanation-box--fail'}" role="status" aria-live="polite">
-        <div class="explanation-box__head">${saved.correct ? 'Correct answer' : 'Incorrect — review rationale'}</div>
-        <p class="explanation-box__body">${escapeHtml(q.explanation)}</p>
-        <div class="explanation-box__meta">
-          <span>Study reference: <strong>${escapeHtml(q.source)}</strong> (${escapeHtml(q.studyRef)})</span>
-          ${q.iosCommand ? `<span class="ios-snippet">IOS: ${escapeHtml(q.iosCommand)}</span>` : ''}
+  root.innerHTML = `
+    <div class="quiz-layout">
+      <div class="cut quiz-stage">
+        <div class="quiz-meta">
+          <div class="quiz-meta__tags">
+            ${appState.practice.domain === 'all' ? `<span>${escapeHtml(appState.practice.title)}</span><span class="meta-sep">/</span>` : ''}
+            <span>${escapeHtml(dom.name)}</span>
+            <span class="meta-sep">/</span>
+            <span>${escapeHtml(formatLevel(q.level))}</span>
+            <span class="meta-sep">/</span>
+            <span>${escapeHtml(q.source)}</span>
+          </div>
+          <div class="quiz-id">Question ${appState.practice.index + 1} of ${list.length} (${escapeHtml(q.id)})</div>
+        </div>
+
+        <h2 class="quiz-prompt">${escapeHtml(q.prompt)}</h2>
+        ${q.type === 'multi' ? '<p class="quiz-instruction">Select two answers.</p>' : ''}
+        ${cliHtml}
+
+        <div class="options-list" role="group" aria-label="Answer choices">
+          ${optionsHtml}
+        </div>
+
+        <div class="quiz-controls">
+          <div class="quiz-controls__left">
+            <button type="button" class="key key--quiet" id="btn-prev-q" ${appState.practice.index === 0 ? 'disabled' : ''}>Previous</button>
+            <button type="button" class="key key--quiet" id="btn-flag-q" aria-pressed="${isFlagged ? 'true' : 'false'}">
+              ${isFlagged ? 'Flagged' : 'Flag'} <span class="kbd-hint">F</span>
+            </button>
+          </div>
+          <div class="quiz-controls__right">
+            ${
+              isLast
+                ? `<button type="button" class="key key--primary" id="btn-submit-practice">Finish &amp; see results <span class="kbd-hint">Enter</span></button>`
+                : `<button type="button" class="key key--primary" id="btn-next-q">Next question <span class="kbd-hint">Enter</span></button>`
+            }
+          </div>
         </div>
       </div>
-    `
-    : '';
 
-  stage.innerHTML = `
-    <div class="quiz-meta">
-      <div class="quiz-meta__tags">
-        <span>${escapeHtml(dom.name)}</span>
-        <span class="meta-sep">/</span>
-        <span>${escapeHtml(formatLevel(q.level))}</span>
-        <span class="meta-sep">/</span>
-        <span>${escapeHtml(q.source)}</span>
-      </div>
-      <div class="quiz-id">Question ${appState.practice.index + 1} of ${list.length} (${escapeHtml(q.id)})</div>
+      <aside class="cut quiz-rail" aria-label="Question navigator">
+        <h2 class="quiz-rail__title">${escapeHtml(appState.practice.title)}</h2>
+        <p class="quiz-rail__meta">${answeredCount} of ${list.length} answered · results shown at the end</p>
+        <div class="q-grid">
+          ${list
+            .map((item, idx) => {
+              const hasAns = (appState.practice.responses[item.id] || []).length > 0;
+              const flagged = progress.flagged.includes(item.id);
+              let cls = 'q-cell';
+              if (idx === appState.practice.index) cls += ' is-current';
+              else if (hasAns) cls += ' is-answered';
+              if (flagged) cls += ' is-flagged';
+              return `<button type="button" class="${cls}" data-nav-idx="${idx}" aria-label="Go to question ${idx + 1}">${idx + 1}</button>`;
+            })
+            .join('')}
+        </div>
+        <div class="rail-legend">
+          <span>Keys 1 to 4 select options</span>
+          <span>Enter advances to next</span>
+          <span>F toggles review flag</span>
+        </div>
+      </aside>
     </div>
-
-    <h2 class="quiz-prompt">${escapeHtml(q.prompt)}</h2>
-    ${q.type === 'multi' ? '<p class="quiz-instruction">Select two answers, then check your response.</p>' : ''}
-    ${cliHtml}
-
-    <div class="options-list" role="group" aria-label="Answer choices">
-      ${optionsHtml}
-    </div>
-
-    <div class="quiz-controls">
-      <div class="quiz-controls__left">
-        <button type="button" class="key key--quiet" id="btn-prev-q" ${appState.practice.index === 0 ? 'disabled' : ''}>Previous</button>
-        <button type="button" class="key key--quiet" id="btn-flag-q" aria-pressed="${isFlagged ? 'true' : 'false'}">
-          ${isFlagged ? 'Flagged' : 'Flag'} <span class="kbd-hint">F</span>
-        </button>
-        ${saved ? '<button type="button" class="key key--quiet" id="btn-retry-q">Retry question</button>' : ''}
-      </div>
-      <div class="quiz-controls__right">
-        ${
-          !saved
-            ? `<button type="button" class="key key--primary" id="btn-check-q" ${selected.length === 0 ? 'disabled' : ''}>Check answer <span class="kbd-hint">Enter</span></button>`
-            : `<button type="button" class="key key--primary" id="btn-next-q" ${appState.practice.index >= list.length - 1 ? 'disabled' : ''}>Next question <span class="kbd-hint">Enter</span></button>`
-        }
-      </div>
-    </div>
-
-    ${explanationHtml}
   `;
 
-  /* Bind option clicks */
-  stage.querySelectorAll('[data-opt-index]').forEach((btn) => {
+  root.querySelectorAll('[data-opt-index]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (progress.answers[q.id]) return;
-      const idx = Number(btn.dataset.optIndex);
-      togglePracticeOption(q, idx);
+      togglePracticeOption(q, Number(btn.dataset.optIndex));
     });
   });
 
-  document.getElementById('btn-check-q')?.addEventListener('click', () => submitPracticeAnswer(q));
-  document.getElementById('btn-next-q')?.addEventListener('click', () => {
-    if (appState.practice.index < list.length - 1) {
-      appState.practice.index += 1;
-      appState.practice.draftSelection = [];
-      renderPractice();
-    }
-  });
   document.getElementById('btn-prev-q')?.addEventListener('click', () => {
     if (appState.practice.index > 0) {
       appState.practice.index -= 1;
-      appState.practice.draftSelection = [];
       renderPractice();
     }
   });
+  document.getElementById('btn-next-q')?.addEventListener('click', () => {
+    if (appState.practice.index < list.length - 1) {
+      appState.practice.index += 1;
+      renderPractice();
+    }
+  });
+  document.getElementById('btn-submit-practice')?.addEventListener('click', finishPracticeQuiz);
   document.getElementById('btn-flag-q')?.addEventListener('click', () => {
     toggleFlag(q.id);
     renderPractice();
   });
-  document.getElementById('btn-retry-q')?.addEventListener('click', () => {
-    delete progress.answers[q.id];
-    appState.practice.draftSelection = [];
-    saveProgress();
-    renderPractice();
-  });
 
-  /* Render Side Rail Navigator */
-  const solvedInList = list.filter((item) => progress.answers[item.id]?.correct).length;
-  rail.innerHTML = `
-    <h2 class="quiz-rail__title">Question navigator</h2>
-    <p class="quiz-rail__meta">${solvedInList} of ${list.length} mastered in this queue</p>
-    <div class="q-grid">
-      ${list
-        .map((item, idx) => {
-          const ans = progress.answers[item.id];
-          const flagged = progress.flagged.includes(item.id);
-          let cls = 'q-cell';
-          if (idx === appState.practice.index) cls += ' is-current';
-          else if (ans?.correct) cls += ' is-pass';
-          else if (ans && !ans.correct) cls += ' is-fail';
-          if (flagged) cls += ' is-flagged';
-          return `<button type="button" class="${cls}" data-nav-idx="${idx}" aria-label="Go to question ${idx + 1}">${idx + 1}</button>`;
-        })
-        .join('')}
-    </div>
-    <div class="rail-legend">
-      <span>Keys 1 to 4 select options</span>
-      <span>Enter checks answer or advances</span>
-      <span>F toggles review flag</span>
-    </div>
-  `;
-
-  rail.querySelectorAll('[data-nav-idx]').forEach((btn) => {
+  root.querySelectorAll('[data-nav-idx]').forEach((btn) => {
     btn.addEventListener('click', () => {
       appState.practice.index = Number(btn.dataset.navIdx);
-      appState.practice.draftSelection = [];
       renderPractice();
     });
   });
 }
 
-function togglePracticeOption(q, idx) {
-  if (q.type === 'multi') {
-    const exists = appState.practice.draftSelection.includes(idx);
-    if (exists) {
-      appState.practice.draftSelection = appState.practice.draftSelection.filter((v) => v !== idx);
-    } else if (appState.practice.draftSelection.length < q.answer.length) {
-      appState.practice.draftSelection = [...appState.practice.draftSelection, idx];
-    } else {
-      appState.practice.draftSelection = [...appState.practice.draftSelection.slice(1), idx];
-    }
-  } else {
-    appState.practice.draftSelection = [idx];
+function renderPracticeReport(root, headerActions) {
+  const report = appState.practice.lastReport;
+  if (!report) {
+    appState.practice.status = 'topics';
+    renderPracticeTopics(root, headerActions);
+    return;
   }
-  renderPractice();
+
+  const pct = report.total > 0 ? Math.round((report.correct / report.total) * 100) : 0;
+  const passed = pct >= 80;
+  const missedQs = report.items.filter((it) => !it.ok).map((it) => it.q);
+
+  headerActions.innerHTML = '<button type="button" class="key key--quiet" id="btn-practice-topics">All topics</button>';
+  document.getElementById('btn-practice-topics')?.addEventListener('click', () => {
+    appState.practice.status = 'topics';
+    appState.practice.domain = 'all';
+    appState.practice.queue = 'all';
+    syncUrlState();
+    renderPractice();
+  });
+
+  const reviewHtml = report.items
+    .map((it, idx) => {
+      const { q, picked, ok } = it;
+      const yourText = picked.length > 0 ? picked.map((i) => q.options[i]).join('; ') : 'Unanswered';
+      const rightText = q.answer.map((i) => q.options[i]).join('; ');
+      const cliHtml = q.cli
+        ? `<div class="graphite-cli" style="margin: var(--space-xs) 0;"><pre class="graphite-cli__body">${escapeHtml(q.cli)}</pre></div>`
+        : '';
+      return `
+        <div class="explanation-box primer-review-item ${ok ? 'explanation-box--pass' : 'explanation-box--fail'}">
+          <div class="explanation-box__head">Q${idx + 1} (${escapeHtml(q.id)}) — ${ok ? 'Correct' : 'Incorrect'}</div>
+          <p class="explanation-box__body"><strong>${escapeHtml(q.prompt)}</strong></p>
+          ${cliHtml}
+          <p class="explanation-box__body primer-review__ans">Your answer: ${escapeHtml(yourText)}</p>
+          ${!ok ? `<p class="explanation-box__body">Correct answer: <strong>${escapeHtml(rightText)}</strong></p>` : ''}
+          <p class="explanation-box__body primer-review__exp">${escapeHtml(q.explanation)}</p>
+          <div class="explanation-box__meta">
+            <span>${escapeHtml(q.source)} (${escapeHtml(q.studyRef)})</span>
+            ${q.iosCommand ? `<span class="ios-snippet">IOS: ${escapeHtml(q.iosCommand)}</span>` : ''}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  root.innerHTML = `
+    <div class="cut primer-results">
+      <div class="primer-results__head">
+        <div>
+          <div class="primer-card__num num-mono">${escapeHtml(appState.practice.title)} · quiz complete</div>
+          <h2 class="section-block__title">${report.correct} / ${report.total} correct (${pct}%)</h2>
+          <p class="view-header__desc">${passed ? 'Strong result on this topic. Ready to move to the next one.' : 'Review the explanations below and retry the missed questions.'}</p>
+        </div>
+        <div class="primer-results__actions">
+          <button type="button" class="key key--quiet" id="btn-practice-retake">Retake quiz</button>
+          ${missedQs.length > 0 ? `<button type="button" class="key key--quiet" id="btn-practice-drill-missed">Retry missed (${missedQs.length})</button>` : ''}
+          <button type="button" class="key key--primary" id="btn-practice-all-topics">All topics</button>
+        </div>
+      </div>
+    </div>
+
+    <h3 class="primer-section-label">Answer review</h3>
+    <div class="primer-review-list">${reviewHtml}</div>
+  `;
+
+  document.getElementById('btn-practice-retake')?.addEventListener('click', () => {
+    startPracticeSession({
+      domain: appState.practice.domain,
+      level: appState.practice.level,
+      queue: appState.practice.queue,
+      limit: appState.practice.limit,
+      shuffle: true,
+      title: appState.practice.title
+    });
+    renderPractice();
+    window.scrollTo({ top: 0 });
+  });
+
+  document.getElementById('btn-practice-drill-missed')?.addEventListener('click', () => {
+    startPracticeSession({
+      domain: appState.practice.domain,
+      level: appState.practice.level,
+      queue: 'missed',
+      limit: PRACTICE_MAX_QUESTIONS,
+      shuffle: false,
+      title: `${appState.practice.title} — missed`,
+      customQuestions: missedQs
+    });
+    renderPractice();
+    window.scrollTo({ top: 0 });
+  });
+
+  document.getElementById('btn-practice-all-topics')?.addEventListener('click', () => {
+    appState.practice.status = 'topics';
+    appState.practice.domain = 'all';
+    appState.practice.queue = 'all';
+    syncUrlState();
+    renderPractice();
+    window.scrollTo({ top: 0 });
+  });
 }
 
-function submitPracticeAnswer(q) {
-  if (appState.practice.draftSelection.length === 0) return;
-  const correct = arraysEqualSorted(appState.practice.draftSelection, q.answer);
-  progress.answers[q.id] = {
-    selected: [...appState.practice.draftSelection],
-    correct
-  };
-  saveProgress();
-  renderPractice();
+function renderPractice() {
+  updateTopbarMetrics();
+  const root = document.getElementById('practice-root');
+  const headerActions = document.getElementById('practice-header-actions');
+  if (!root || !headerActions) return;
+
+  if (appState.practice.status === 'running') {
+    renderPracticeRunning(root, headerActions);
+  } else if (appState.practice.status === 'report') {
+    renderPracticeReport(root, headerActions);
+  } else {
+    renderPracticeTopics(root, headerActions);
+  }
 }
 
 function toggleFlag(qId) {
@@ -689,6 +1245,18 @@ function gradeExam() {
 function renderExam() {
   const headerActions = document.getElementById('exam-header-actions');
   const container = document.getElementById('exam-container');
+  const titleEl = document.getElementById('exam-view-title');
+  const descEl = document.getElementById('exam-view-desc');
+
+  if (appState.track === 'ccst') {
+    if (titleEl) titleEl.textContent = 'CCST 100-150 timed exam simulation';
+    if (descEl) descEl.textContent = 'Timed Cisco CCST Networking (100-150) simulation balanced across all 6 official domains. Answers and explanations stay hidden until you submit.';
+    renderCcstExam(container, headerActions);
+    return;
+  }
+
+  if (titleEl) titleEl.textContent = 'Timed exam simulation';
+  if (descEl) descEl.textContent = 'Blueprint-weighted CCNA 200-301 simulation modeled on Boson ExSim. Answers and explanations stay hidden until you grade the exam.';
 
   if (appState.exam.status === 'setup') {
     headerActions.innerHTML = '';
@@ -1300,49 +1868,105 @@ function renderResources() {
  * Initialization & Global Event Wiring
  * ========================================================= */
 function populateDomainSelects() {
-  const pracSel = document.getElementById('filter-domain');
   const fcSel = document.getElementById('flashcard-domain-select');
+  if (!fcSel) return;
   CCNA_DOMAINS.forEach((dom) => {
-    const opt1 = document.createElement('option');
-    opt1.value = dom.id;
-    opt1.textContent = `${dom.name} (${dom.weight}%)`;
-    pracSel.appendChild(opt1);
-
-    const opt2 = document.createElement('option');
-    opt2.value = dom.id;
-    opt2.textContent = dom.name;
-    fcSel.appendChild(opt2);
+    const opt = document.createElement('option');
+    opt.value = dom.id;
+    opt.textContent = dom.name;
+    fcSel.appendChild(opt);
   });
 }
 
 function bindEvents() {
+  bindPrimerEvents();
+
   /* Navigation tabs */
   document.querySelectorAll('.nav-tab').forEach((tab) => {
     tab.addEventListener('click', () => switchView(tab.dataset.view));
   });
 
-  document.getElementById('brand-home')?.addEventListener('click', (e) => {
-    e.preventDefault();
-    switchView('overview');
+  /* Sidebar drawer (small screens) */
+  const toggleBtn = document.getElementById('sidebar-toggle');
+  const scrim = document.getElementById('sidebar-scrim');
+  const setSidebarOpen = (open) => {
+    document.body.classList.toggle('sidebar-open', open);
+    if (scrim) scrim.hidden = !open;
+    toggleBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+    toggleBtn?.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
+  };
+  toggleBtn?.addEventListener('click', () => setSidebarOpen(!document.body.classList.contains('sidebar-open')));
+  scrim?.addEventListener('click', () => setSidebarOpen(false));
+  document.querySelectorAll('.nav-tab, #brand-home').forEach((el) => {
+    el.addEventListener('click', () => setSidebarOpen(false));
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.body.classList.contains('sidebar-open')) {
+      setSidebarOpen(false);
+      toggleBtn?.focus();
+    }
   });
 
-  /* Overview actions */
-  document.getElementById('btn-start-recommended')?.addEventListener('click', () => {
-    appState.practice.domain = 'all';
-    appState.practice.level = 'basic';
-    appState.practice.queue = 'all';
-    appState.practice.index = 0;
-    appState.practice.draftSelection = [];
-    switchView('practice');
+  ['brand-home', 'side-all-certs', 'crumb-home'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('click', (e) => {
+      e.preventDefault();
+      setSidebarOpen(false);
+      switchView('home');
+      window.scrollTo({ top: 0 });
+    });
   });
 
-  document.getElementById('btn-drill-missed')?.addEventListener('click', () => {
-    appState.practice.domain = 'all';
-    appState.practice.level = 'all';
-    appState.practice.queue = 'missed';
-    appState.practice.index = 0;
-    appState.practice.draftSelection = [];
+  document.querySelectorAll('[data-open-track]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.preventDefault();
+      const track = el.dataset.openTrack;
+      const targetView = el.dataset.openView || (track === 'ccst' ? 'ccst' : 'overview');
+      appState.track = track;
+      if (targetView === 'ccst') appState.ccst.status = 'topics';
+      switchView(targetView);
+      window.scrollTo({ top: 0 });
+    });
+  });
+
+  /* Overview & Topbar actions */
+  const openPractice = (level, queue) => {
+    startPracticeSession({
+      domain: 'all',
+      level,
+      queue,
+      limit: queue === 'missed' ? PRACTICE_MAX_QUESTIONS : 20,
+      shuffle: true
+    });
     switchView('practice');
+  };
+
+  document.getElementById('btn-start-recommended')?.addEventListener('click', () => openPractice('basic', 'all'));
+  document.getElementById('btn-drill-missed')?.addEventListener('click', () => openPractice('all', 'missed'));
+
+  document.getElementById('navbar-quick-quiz')?.addEventListener('click', () => {
+    if (appState.track === 'ccst') {
+      startCcstSession({ domain: 'all', limit: 20, shuffle: true });
+      switchView('ccst');
+    } else {
+      openPractice('basic', 'all');
+    }
+  });
+
+  document.getElementById('navbar-drill-missed')?.addEventListener('click', () => {
+    if (appState.track === 'ccst') {
+      const missedQs = CCST_QUESTIONS.filter((q) => ccstProgress.answers[q.id] && !ccstProgress.answers[q.id].correct);
+      if (missedQs.length === 0) return;
+      startCcstSession({
+        domain: 'all',
+        limit: PRACTICE_MAX_QUESTIONS,
+        shuffle: true,
+        title: 'CCST 100-150 — missed questions',
+        customQuestions: missedQs
+      });
+      switchView('ccst');
+    } else {
+      openPractice('all', 'missed');
+    }
   });
 
   document.getElementById('btn-reset-progress')?.addEventListener('click', () => {
@@ -1351,42 +1975,6 @@ function bindEvents() {
     Object.assign(progress, defaultProgress());
     saveProgress();
     renderOverview();
-  });
-
-  /* Practice filter controls */
-  document.getElementById('filter-domain')?.addEventListener('change', (e) => {
-    appState.practice.domain = e.target.value;
-    appState.practice.index = 0;
-    appState.practice.draftSelection = [];
-    syncUrlState();
-    renderPractice();
-  });
-
-  document.querySelectorAll('#filter-level-tray .tray__btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      appState.practice.level = btn.dataset.level;
-      appState.practice.index = 0;
-      appState.practice.draftSelection = [];
-      syncUrlState();
-      renderPractice();
-    });
-  });
-
-  document.querySelectorAll('#filter-queue-tray .tray__btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      appState.practice.queue = btn.dataset.queue;
-      appState.practice.index = 0;
-      appState.practice.draftSelection = [];
-      syncUrlState();
-      renderPractice();
-    });
-  });
-
-  document.getElementById('btn-shuffle-quiz')?.addEventListener('click', () => {
-    appState.practice.order = shuffleArray(appState.practice.order);
-    appState.practice.index = 0;
-    appState.practice.draftSelection = [];
-    renderPractice();
   });
 
   /* Subnetting difficulty tray */
@@ -1412,32 +2000,74 @@ function bindEvents() {
     const tag = e.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-    if (appState.view === 'practice') {
-      const list = getFilteredPracticeQuestions();
+    if (appState.view === 'practice' && appState.practice.status === 'running') {
+      const list = appState.practice.questions;
       if (list.length === 0) return;
       const q = list[appState.practice.index];
-      const saved = progress.answers[q.id];
 
-      if (['1', '2', '3', '4', '5'].includes(e.key) && !saved) {
+      if (['1', '2', '3', '4', '5'].includes(e.key)) {
         const idx = Number(e.key) - 1;
         if (idx < q.options.length) {
           e.preventDefault();
           togglePracticeOption(q, idx);
         }
       } else if (e.key === 'Enter') {
-        if (!saved && appState.practice.draftSelection.length > 0) {
-          e.preventDefault();
-          submitPracticeAnswer(q);
-        } else if (saved && appState.practice.index < list.length - 1) {
-          e.preventDefault();
+        e.preventDefault();
+        if (appState.practice.index < list.length - 1) {
           appState.practice.index += 1;
-          appState.practice.draftSelection = [];
           renderPractice();
+        } else {
+          finishPracticeQuiz();
         }
       } else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
         toggleFlag(q.id);
         renderPractice();
+      }
+    } else if (appState.view === 'exam' && appState.track === 'ccst' && appState.ccstExam.status === 'running') {
+      const ex = appState.ccstExam;
+      const q = ex.questions[ex.index];
+      if (!q) return;
+
+      if (['1', '2', '3', '4'].includes(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (idx < q.options.length) {
+          e.preventDefault();
+          ex.responses[q.id] = idx;
+          renderExam();
+        }
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (ex.index < ex.questions.length - 1) {
+          ex.index += 1;
+          renderExam();
+        }
+      } else if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        if (ex.flagged.has(q.id)) ex.flagged.delete(q.id);
+        else ex.flagged.add(q.id);
+        renderExam();
+      }
+    } else if (appState.view === 'ccst' && appState.ccst.status === 'running') {
+      const list = appState.ccst.questions;
+      if (list.length === 0) return;
+      const q = list[appState.ccst.index];
+
+      if (['1', '2', '3', '4'].includes(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (idx < q.options.length) {
+          e.preventDefault();
+          appState.ccst.responses[q.id] = idx;
+          renderCcst();
+        }
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (appState.ccst.index < list.length - 1) {
+          appState.ccst.index += 1;
+          renderCcst();
+        } else {
+          finishCcstQuiz();
+        }
       }
     } else if (appState.view === 'flashcards' && e.code === 'Space') {
       if (!appState.flashcards.revealed && appState.flashcards.deck.length > 0) {
@@ -1449,8 +2079,1136 @@ function bindEvents() {
   });
 }
 
+/* =========================================================
+ * DEVICE & TOPOLOGY PRIMER (preparatory course)
+ * ========================================================= */
+function primerStats(mod) {
+  const total = mod.quiz.length;
+  const answered = mod.quiz.filter((q) => primerProgress.answers[q.id]).length;
+  const correct = mod.quiz.filter((q) => primerProgress.answers[q.id]?.correct).length;
+  return { total, answered, correct, done: answered === total };
+}
+
+function primerFigure(key, alt, className = '', label = '') {
+  const m = PRIMER_MEDIA[key];
+  if (!m) return '';
+  return `
+    <figure class="primer-figure ${className}">
+      <img src="${escapeHtml(m.src)}" alt="${escapeHtml(alt)}" loading="lazy" />
+      <figcaption>
+        ${label ? `<span class="primer-figure__label">${escapeHtml(label)}</span>` : ''}
+        <span class="primer-figure__credit">Image: ${escapeHtml(m.author)} · ${escapeHtml(m.license)} · <a href="${escapeHtml(m.sourceUrl)}" target="_blank" rel="noopener noreferrer">Wikimedia Commons</a></span>
+      </figcaption>
+    </figure>`;
+}
+
+function renderPrimerIndex() {
+  const cards = PRIMER_MODULES.map((mod) => {
+    const s = primerStats(mod);
+    const cover = PRIMER_MEDIA[mod.cover];
+    let status = '<span class="status-text status-text--muted">Quiz not taken</span>';
+    if (s.done) {
+      status = `<span class="status-text status-text--pass">Quiz complete, ${Math.round((s.correct / s.total) * 100)}%</span>`;
+    }
+    return `
+      <article class="cut primer-card">
+        <div class="primer-card__cover">
+          ${cover ? `<img src="${escapeHtml(cover.src)}" alt="" loading="lazy" />` : ''}
+        </div>
+        <div class="primer-card__body">
+          <div class="primer-card__num num-mono">Module ${mod.number} · ${mod.lessons.length} lessons · ${s.total} questions</div>
+          <h2 class="primer-card__title">${escapeHtml(mod.title)}</h2>
+          <p class="primer-card__desc">${escapeHtml(mod.summary)}</p>
+          <div class="primer-card__foot">
+            ${status}
+            <div class="primer-card__actions">
+              <button type="button" class="key key--quiet" data-primer-open="${mod.id}" data-primer-open-mode="lessons">Lessons</button>
+              <button type="button" class="key key--primary" data-primer-open="${mod.id}" data-primer-open-mode="quiz">${s.done ? 'Results' : 'Quiz'}</button>
+            </div>
+          </div>
+        </div>
+      </article>`;
+  }).join('');
+  return `<div class="primer-grid">${cards}</div>`;
+}
+
+function renderPrimerLessons(mod) {
+  const s = primerStats(mod);
+  const lessons = mod.lessons.map((l) => {
+    const hasGallery = Array.isArray(l.gallery) && l.gallery.length > 0;
+    const gallery = hasGallery
+      ? `<div class="primer-gallery">
+           ${l.gallery.map((g) => primerFigure(g.media, g.label, 'primer-gallery__item', g.label)).join('')}
+         </div>`
+      : '';
+    return `
+    <article class="cut primer-lesson ${l.media ? '' : 'primer-lesson--text'}">
+      <div class="primer-lesson__text">
+        <h3 class="primer-lesson__title">${escapeHtml(l.title)}</h3>
+        ${l.body.map((p) => `<p class="primer-lesson__body">${escapeHtml(p)}</p>`).join('')}
+        <ul class="primer-points">${(l.points || []).map((p) => `<li>${escapeHtml(p)}</li>`).join('')}</ul>
+      </div>
+      ${l.media ? primerFigure(l.media, l.title, 'primer-lesson__figure') : ''}
+      ${gallery}
+    </article>`;
+  }).join('');
+
+  return `
+    <div class="primer-module-title">
+      <h2 class="section-block__title">Module ${mod.number}: ${escapeHtml(mod.title)}</h2>
+      <p class="view-header__desc">${escapeHtml(mod.summary)}</p>
+    </div>
+    ${lessons}
+    <div class="primer-finish cut">
+      <p class="primer-finish__text">Ready to check what you learned in <strong>${escapeHtml(mod.title)}</strong>?</p>
+      <button type="button" class="key key--primary" data-primer-mode="quiz">${s.done ? 'View quiz results' : `Start quiz (${mod.quiz.length} questions)`}</button>
+    </div>`;
+}
+
+function renderPrimerQuizStep(mod) {
+  const total = mod.quiz.length;
+  const idx = Math.max(0, Math.min(appState.primer.quizIndex, total - 1));
+  appState.primer.quizIndex = idx;
+  const q = mod.quiz[idx];
+  const picked = appState.primer.draft[q.id];
+  const answeredCount = mod.quiz.filter((item) => appState.primer.draft[item.id] !== undefined).length;
+  const allAnswered = answeredCount === total;
+  const isLast = idx === total - 1;
+
+  const steps = mod.quiz.map((item, i) => {
+    const hasPick = appState.primer.draft[item.id] !== undefined;
+    let cls = 'primer-step';
+    if (i === idx) cls += ' is-current';
+    else if (hasPick) cls += ' is-answered';
+    return `<button type="button" class="${cls}" data-primer-step="${i}" aria-label="Question ${i + 1}${hasPick ? ', answered' : ''}">${i + 1}</button>`;
+  }).join('');
+
+  const options = q.options.map((opt, i) => {
+    const isSel = picked === i;
+    return `
+      <button type="button" class="option-btn ${isSel ? 'is-selected' : ''}" data-primer-q="${escapeHtml(q.id)}" data-primer-opt="${i}" aria-pressed="${isSel ? 'true' : 'false'}">
+        <span class="option-btn__key">${i + 1}</span>
+        <span class="option-btn__text">${escapeHtml(opt)}</span>
+        <span class="option-btn__state">${isSel ? 'Selected' : ''}</span>
+      </button>`;
+  }).join('');
+
+  const nextOrSubmit = isLast
+    ? `<button type="button" class="key key--primary" data-primer-submit ${allAnswered ? '' : 'disabled'}>Submit quiz (${answeredCount}/${total})</button>`
+    : `<button type="button" class="key key--primary" data-primer-next>Next</button>`;
+
+  return `
+    <div class="primer-module-title">
+      <h2 class="section-block__title">Module ${mod.number} quiz: ${escapeHtml(mod.title)}</h2>
+      <p class="view-header__desc">Answer each question one at a time. Results and explanations are shown after you submit.</p>
+    </div>
+    <div class="primer-steps" aria-label="Quiz questions">${steps}</div>
+    <article class="cut primer-q">
+      <div class="primer-q__head">
+        <span class="num-mono">Question ${idx + 1} of ${total}</span>
+        <span class="num-mono">${answeredCount}/${total} answered</span>
+      </div>
+      ${q.media ? primerFigure(q.media, 'Image shown in the question', 'primer-q__figure') : ''}
+      <h3 class="primer-q__prompt">${escapeHtml(q.prompt)}</h3>
+      <div class="options-list">${options}</div>
+      <div class="quiz-controls">
+        <div class="quiz-controls__left">
+          <button type="button" class="key key--quiet" data-primer-prev ${idx === 0 ? 'disabled' : ''}>Previous</button>
+        </div>
+        <div class="quiz-controls__right">
+          ${isLast && !allAnswered ? `<span class="status-text status-text--muted">Answer all ${total} questions to submit</span>` : ''}
+          ${nextOrSubmit}
+        </div>
+      </div>
+    </article>`;
+}
+
+function renderPrimerResults(mod) {
+  const s = primerStats(mod);
+  const pct = Math.round((s.correct / s.total) * 100);
+  const index = PRIMER_MODULES.indexOf(mod);
+  const nextMod = PRIMER_MODULES[index + 1];
+  const passed = pct >= 80;
+
+  const review = mod.quiz.map((q, idx) => {
+    const saved = primerProgress.answers[q.id];
+    const ok = Boolean(saved?.correct);
+    const yourText = saved && q.options[saved.picked] !== undefined ? q.options[saved.picked] : 'No answer';
+    const rightText = q.options[q.answer];
+    return `
+      <div class="explanation-box primer-review-item ${ok ? 'explanation-box--pass' : 'explanation-box--fail'}">
+        <div class="explanation-box__head">Question ${idx + 1} — ${ok ? 'Correct' : 'Incorrect'}</div>
+        ${q.media ? primerFigure(q.media, 'Image shown in the question', 'primer-review__figure') : ''}
+        <p class="explanation-box__body"><strong>${escapeHtml(q.prompt)}</strong></p>
+        <p class="explanation-box__body primer-review__ans">Your answer: ${escapeHtml(yourText)}</p>
+        ${!ok ? `<p class="explanation-box__body">Correct answer: <strong>${escapeHtml(rightText)}</strong></p>` : ''}
+        <p class="explanation-box__body primer-review__exp">${escapeHtml(q.explanation)}</p>
+      </div>`;
+  }).join('');
+
+  return `
+    <div class="cut primer-results">
+      <div class="primer-results__head">
+        <div>
+          <div class="primer-card__num num-mono">Module ${mod.number} quiz complete</div>
+          <h2 class="section-block__title">${s.correct} / ${s.total} correct (${pct}%)</h2>
+          <p class="view-header__desc">${passed ? 'Solid grasp of this module. You are ready for the next one.' : 'Review the explanations below or revisit the lessons, then retake the quiz.'}</p>
+        </div>
+        <div class="primer-results__actions">
+          <button type="button" class="key key--quiet" data-primer-retake>Retake quiz</button>
+          <button type="button" class="key key--quiet" data-primer-mode="lessons">Review lessons</button>
+          ${nextMod ? `<button type="button" class="key key--primary" data-primer-open="${nextMod.id}" data-primer-open-mode="lessons">Next: ${escapeHtml(nextMod.title)}</button>` : ''}
+        </div>
+      </div>
+    </div>
+    <h3 class="primer-section-label">Answer review</h3>
+    <div class="primer-review-list">${review}</div>`;
+}
+
+function renderPrimerModule(mod) {
+  const mode = appState.primer.mode === 'quiz' ? 'quiz' : 'lessons';
+  const body = mode === 'quiz'
+    ? (appState.primer.showResults ? renderPrimerResults(mod) : renderPrimerQuizStep(mod))
+    : renderPrimerLessons(mod);
+
+  return `
+    <div class="primer-module-head">
+      <button type="button" class="key key--quiet" data-primer-back>All modules</button>
+      <div class="tray" role="group" aria-label="Module section">
+        <button type="button" class="tray__btn" data-primer-mode="lessons" aria-pressed="${mode === 'lessons' ? 'true' : 'false'}">Lessons (${mod.lessons.length})</button>
+        <button type="button" class="tray__btn" data-primer-mode="quiz" aria-pressed="${mode === 'quiz' ? 'true' : 'false'}">Quiz (${mod.quiz.length})</button>
+      </div>
+    </div>
+    ${body}`;
+}
+
+function renderPrimer() {
+  const root = document.getElementById('primer-root');
+  if (!root) return;
+
+  const totals = PRIMER_MODULES.reduce(
+    (acc, mod) => {
+      const s = primerStats(mod);
+      acc.total += s.total;
+      acc.correct += s.correct;
+      return acc;
+    },
+    { total: 0, correct: 0 }
+  );
+  const overallEl = document.getElementById('primer-overall');
+  if (overallEl) overallEl.textContent = `${totals.correct}/${totals.total} correct`;
+
+  const mod = PRIMER_MODULES.find((m) => m.id === appState.primer.moduleId);
+  root.innerHTML = mod ? renderPrimerModule(mod) : renderPrimerIndex();
+}
+
+function bindPrimerEvents() {
+  const root = document.getElementById('primer-root');
+  if (!root) return;
+
+  root.addEventListener('click', (e) => {
+    const openBtn = e.target.closest('[data-primer-open]');
+    if (openBtn) {
+      const modId = openBtn.dataset.primerOpen;
+      const mode = openBtn.dataset.primerOpenMode === 'quiz' ? 'quiz' : 'lessons';
+      const mod = PRIMER_MODULES.find((m) => m.id === modId);
+      appState.primer.moduleId = modId;
+      appState.primer.mode = mode;
+      appState.primer.quizIndex = 0;
+      const hasDraft = mod?.quiz.some((q) => appState.primer.draft[q.id] !== undefined);
+      appState.primer.showResults = mode === 'quiz' && Boolean(mod && primerStats(mod).done && !hasDraft);
+      syncUrlState();
+      renderPrimer();
+      window.scrollTo({ top: 0 });
+      return;
+    }
+
+    if (e.target.closest('[data-primer-back]')) {
+      appState.primer.moduleId = null;
+      appState.primer.mode = 'lessons';
+      appState.primer.showResults = false;
+      syncUrlState();
+      renderPrimer();
+      return;
+    }
+
+    const modeBtn = e.target.closest('[data-primer-mode]');
+    if (modeBtn) {
+      const mode = modeBtn.dataset.primerMode === 'quiz' ? 'quiz' : 'lessons';
+      const mod = PRIMER_MODULES.find((m) => m.id === appState.primer.moduleId);
+      appState.primer.mode = mode;
+      if (mode === 'quiz' && mod) {
+        const hasDraft = mod.quiz.some((q) => appState.primer.draft[q.id] !== undefined);
+        appState.primer.showResults = primerStats(mod).done && !hasDraft;
+        if (!appState.primer.showResults) {
+          appState.primer.quizIndex = Math.max(0, Math.min(appState.primer.quizIndex, mod.quiz.length - 1));
+        }
+      }
+      syncUrlState();
+      renderPrimer();
+      window.scrollTo({ top: 0 });
+      return;
+    }
+
+    const stepBtn = e.target.closest('[data-primer-step]');
+    if (stepBtn) {
+      appState.primer.quizIndex = Number(stepBtn.dataset.primerStep);
+      renderPrimer();
+      return;
+    }
+
+    if (e.target.closest('[data-primer-prev]')) {
+      appState.primer.quizIndex = Math.max(0, appState.primer.quizIndex - 1);
+      renderPrimer();
+      return;
+    }
+
+    if (e.target.closest('[data-primer-next]')) {
+      const mod = PRIMER_MODULES.find((m) => m.id === appState.primer.moduleId);
+      if (mod) {
+        appState.primer.quizIndex = Math.min(mod.quiz.length - 1, appState.primer.quizIndex + 1);
+        renderPrimer();
+      }
+      return;
+    }
+
+    const optBtn = e.target.closest('[data-primer-opt]');
+    if (optBtn) {
+      const qid = optBtn.dataset.primerQ;
+      const idx = Number(optBtn.dataset.primerOpt);
+      appState.primer.draft[qid] = idx;
+      renderPrimer();
+      return;
+    }
+
+    if (e.target.closest('[data-primer-submit]')) {
+      const mod = PRIMER_MODULES.find((m) => m.id === appState.primer.moduleId);
+      if (!mod) return;
+      const allAnswered = mod.quiz.every((q) => appState.primer.draft[q.id] !== undefined);
+      if (!allAnswered) return;
+      for (const q of mod.quiz) {
+        const picked = appState.primer.draft[q.id];
+        primerProgress.answers[q.id] = { picked, correct: picked === q.answer };
+        delete appState.primer.draft[q.id];
+      }
+      savePrimerProgress();
+      appState.primer.showResults = true;
+      renderPrimer();
+      window.scrollTo({ top: 0 });
+      return;
+    }
+
+    if (e.target.closest('[data-primer-retake]')) {
+      const mod = PRIMER_MODULES.find((m) => m.id === appState.primer.moduleId);
+      if (!mod) return;
+      for (const q of mod.quiz) {
+        delete appState.primer.draft[q.id];
+      }
+      appState.primer.quizIndex = 0;
+      appState.primer.showResults = false;
+      renderPrimer();
+      window.scrollTo({ top: 0 });
+    }
+  });
+}
+
+/* =========================================================
+ * VIEW: CCST NETWORKING (100-150) REVISION
+ * ========================================================= */
+const ccstDomainMap = Object.fromEntries(CCST_DOMAINS.map((d) => [d.id, d]));
+
+function startCcstSession({ domain = 'all', limit = PRACTICE_MAX_QUESTIONS, shuffle = false, title = '', customQuestions = null } = {}) {
+  const cap = Math.min(limit, PRACTICE_MAX_QUESTIONS);
+  let pool = customQuestions
+    ? [...customQuestions]
+    : CCST_QUESTIONS.filter((q) => (domain === 'all' ? true : q.domain === domain));
+  if (shuffle) pool = shuffleArray(pool);
+  const questions = pool.slice(0, cap);
+
+  const dom = ccstDomainMap[domain];
+  appState.ccst.domain = domain;
+  appState.ccst.limit = cap;
+  appState.ccst.title = title || (dom ? `${dom.code} ${dom.name}` : `CCST 100-150 mixed (${questions.length})`);
+  appState.ccst.questions = questions;
+  appState.ccst.index = 0;
+  appState.ccst.responses = {};
+  appState.ccst.lastReport = null;
+  appState.ccst.status = 'running';
+}
+
+function finishCcstQuiz() {
+  const qs = appState.ccst.questions;
+  const answeredCount = qs.filter((q) => appState.ccst.responses[q.id] !== undefined).length;
+  if (answeredCount < qs.length) {
+    const ok = window.confirm(`You have answered ${answeredCount} of ${qs.length} questions. Finish and see results now?`);
+    if (!ok) return;
+  }
+
+  let correct = 0;
+  const items = qs.map((q) => {
+    const picked = appState.ccst.responses[q.id];
+    const ok = picked !== undefined && picked === q.answer;
+    if (ok) correct += 1;
+    if (picked !== undefined) {
+      ccstProgress.answers[q.id] = { picked, correct: ok };
+    }
+    return { q, picked, ok };
+  });
+
+  saveCcstProgress();
+  appState.ccst.lastReport = { correct, total: qs.length, items };
+  appState.ccst.status = 'report';
+  renderCcst();
+  window.scrollTo({ top: 0 });
+}
+
+function renderCcstTopics(root, headerActions) {
+  const totalCorrect = CCST_QUESTIONS.filter((q) => ccstProgress.answers[q.id]?.correct).length;
+  headerActions.innerHTML = `
+    <span class="num-mono">${totalCorrect}/${CCST_QUESTIONS.length} mastered</span>
+    <a class="key key--quiet" href="https://learningnetwork.cisco.com/s/ccst-networking-exam-topics" target="_blank" rel="noopener noreferrer" style="text-decoration: none;">Official blueprint</a>
+  `;
+
+  const cards = CCST_DOMAINS.map((dom) => {
+    const qs = CCST_QUESTIONS.filter((q) => q.domain === dom.id);
+    const mastered = qs.filter((q) => ccstProgress.answers[q.id]?.correct).length;
+    const attempted = qs.filter((q) => ccstProgress.answers[q.id]).length;
+    const media = PRIMER_MEDIA[dom.media];
+    let status = '<span class="status-text status-text--muted">Not started</span>';
+    if (attempted > 0) {
+      const pct = Math.round((mastered / qs.length) * 100);
+      status = mastered === qs.length
+        ? `<span class="status-text status-text--pass">${mastered}/${qs.length} mastered</span>`
+        : `<span class="status-text status-text--warn">${mastered}/${qs.length} mastered (${pct}%)</span>`;
+    }
+    return `
+      <article class="cut practice-topic-card">
+        <div class="practice-topic-card__cover">
+          ${media ? `<img src="${escapeHtml(media.src)}" alt="${escapeHtml(dom.name)}" loading="lazy" />` : ''}
+        </div>
+        <div class="practice-topic-card__body">
+          <div class="practice-topic-card__meta num-mono">Domain ${escapeHtml(dom.code)} · ${qs.length} questions</div>
+          <h2 class="practice-topic-card__title">${escapeHtml(dom.name)}</h2>
+          <p class="practice-topic-card__desc">${escapeHtml(dom.summary)}</p>
+          <div class="practice-topic-card__foot">
+            ${status}
+            <button type="button" class="key key--primary" data-ccst-topic="${dom.id}">Start quiz</button>
+          </div>
+        </div>
+      </article>
+    `;
+  }).join('');
+
+  const missedQs = CCST_QUESTIONS.filter((q) => ccstProgress.answers[q.id] && !ccstProgress.answers[q.id].correct);
+
+  const lastExam = ccstProgress.lastExam;
+  const examCard = `
+    <div class="cut practice-mixed">
+      <div class="practice-mixed__section">
+        <div>
+          <h2 class="section-block__title">Full CCST exam simulation</h2>
+          <p class="view-header__desc">${CCST_EXAM_LENGTH} questions in ${CCST_EXAM_MINUTES} minutes, balanced across all 6 domains. Answers and explanations stay hidden until you submit, as on the real exam.</p>
+          ${lastExam ? `<p class="view-header__desc num-mono">Last exam: ${lastExam.correct}/${lastExam.total} (${lastExam.pct}%)</p>` : ''}
+        </div>
+        <div class="practice-mixed__actions">
+          <button type="button" class="key key--primary" id="btn-ccst-exam-start">Start ${CCST_EXAM_LENGTH}-question exam</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  root.innerHTML = `
+    ${examCard}
+    <div class="practice-topic-grid">${cards}</div>
+
+    <div class="cut practice-mixed">
+      <div class="practice-mixed__section">
+        <div>
+          <h2 class="section-block__title">Mixed CCST Networking (100-150) drill</h2>
+          <p class="view-header__desc">Practice across all 6 official CCST domains in one session (max ${PRACTICE_MAX_QUESTIONS} questions).</p>
+        </div>
+        <div class="practice-mixed__actions">
+          <button type="button" class="key key--quiet" data-ccst-mixed="20">20 questions</button>
+          <button type="button" class="key key--quiet" data-ccst-mixed="30">30 questions</button>
+          <button type="button" class="key key--primary" data-ccst-mixed="40">40 questions (max)</button>
+        </div>
+      </div>
+
+      <div class="practice-mixed__section practice-mixed__queues">
+        <span class="practice-mixed__label">Targeted review:</span>
+        <div class="practice-mixed__actions">
+          <button type="button" class="key key--quiet" id="btn-ccst-missed" ${missedQs.length === 0 ? 'disabled' : ''}>Missed (${Math.min(missedQs.length, PRACTICE_MAX_QUESTIONS)})</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('btn-ccst-exam-start')?.addEventListener('click', () => {
+    startCcstExam(CCST_EXAM_LENGTH, CCST_EXAM_MINUTES);
+  });
+
+  root.querySelectorAll('[data-ccst-topic]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      startCcstSession({ domain: btn.dataset.ccstTopic, limit: PRACTICE_MAX_QUESTIONS, shuffle: false });
+      renderCcst();
+      window.scrollTo({ top: 0 });
+    });
+  });
+
+  root.querySelectorAll('[data-ccst-mixed]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      startCcstSession({ domain: 'all', limit: Number(btn.dataset.ccstMixed), shuffle: true });
+      renderCcst();
+      window.scrollTo({ top: 0 });
+    });
+  });
+
+  document.getElementById('btn-ccst-missed')?.addEventListener('click', () => {
+    if (missedQs.length === 0) return;
+    startCcstSession({
+      domain: 'all',
+      limit: PRACTICE_MAX_QUESTIONS,
+      shuffle: true,
+      title: 'CCST 100-150 — missed questions',
+      customQuestions: missedQs
+    });
+    renderCcst();
+    window.scrollTo({ top: 0 });
+  });
+}
+
+function renderCcstRunning(root, headerActions) {
+  const list = appState.ccst.questions;
+  if (list.length === 0) {
+    appState.ccst.status = 'topics';
+    renderCcstTopics(root, headerActions);
+    return;
+  }
+
+  if (appState.ccst.index >= list.length) appState.ccst.index = 0;
+  const q = list[appState.ccst.index];
+  const picked = appState.ccst.responses[q.id];
+  const dom = ccstDomainMap[q.domain];
+  const answeredCount = list.filter((item) => appState.ccst.responses[item.id] !== undefined).length;
+  const isLast = appState.ccst.index === list.length - 1;
+
+  headerActions.innerHTML = `
+    <button type="button" class="key key--quiet" id="btn-ccst-topics">All CCST topics</button>
+    <button type="button" class="key key--primary" id="btn-ccst-finish">Finish quiz (${answeredCount}/${list.length})</button>
+  `;
+  document.getElementById('btn-ccst-topics')?.addEventListener('click', () => {
+    if (answeredCount > 0 && !window.confirm('Leave this CCST quiz in progress and return to topics?')) return;
+    appState.ccst.status = 'topics';
+    renderCcst();
+  });
+  document.getElementById('btn-ccst-finish')?.addEventListener('click', finishCcstQuiz);
+
+  const cliHtml = q.cli
+    ? `<div class="graphite-cli"><div class="graphite-cli__head"><span>Cisco IOS output</span><span class="num-mono">${escapeHtml(q.id)}</span></div><pre class="graphite-cli__body">${escapeHtml(q.cli)}</pre></div>`
+    : '';
+
+  const optionsHtml = q.options
+    .map((opt, i) => {
+      const isSel = picked === i;
+      return `
+        <button type="button" class="option-btn ${isSel ? 'is-selected' : ''}" data-ccst-opt="${i}" aria-pressed="${isSel ? 'true' : 'false'}">
+          <span class="option-btn__key">${i + 1}</span>
+          <span class="option-btn__text">${escapeHtml(opt)}</span>
+          <span class="option-btn__state">${isSel ? 'Selected' : ''}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  root.innerHTML = `
+    <div class="quiz-layout">
+      <div class="cut quiz-stage">
+        <div class="quiz-meta">
+          <div class="quiz-meta__tags">
+            <span>CCST 100-150</span>
+            <span class="meta-sep">/</span>
+            <span>${escapeHtml(dom ? `${dom.code} ${dom.name}` : '')}</span>
+            <span class="meta-sep">/</span>
+            <span>Objective ${escapeHtml(q.objective)}</span>
+          </div>
+          <div class="quiz-id">Question ${appState.ccst.index + 1} of ${list.length} (${escapeHtml(q.id)})</div>
+        </div>
+
+        <h2 class="quiz-prompt">${escapeHtml(q.prompt)}</h2>
+        ${cliHtml}
+
+        <div class="options-list" role="group" aria-label="Answer choices">
+          ${optionsHtml}
+        </div>
+
+        <div class="quiz-controls">
+          <div class="quiz-controls__left">
+            <button type="button" class="key key--quiet" id="btn-ccst-prev" ${appState.ccst.index === 0 ? 'disabled' : ''}>Previous</button>
+          </div>
+          <div class="quiz-controls__right">
+            ${
+              isLast
+                ? `<button type="button" class="key key--primary" id="btn-ccst-submit">Finish &amp; see results <span class="kbd-hint">Enter</span></button>`
+                : `<button type="button" class="key key--primary" id="btn-ccst-next">Next question <span class="kbd-hint">Enter</span></button>`
+            }
+          </div>
+        </div>
+      </div>
+
+      <aside class="cut quiz-rail" aria-label="Question navigator">
+        <h2 class="quiz-rail__title">${escapeHtml(appState.ccst.title)}</h2>
+        <p class="quiz-rail__meta">${answeredCount} of ${list.length} answered · results shown at the end</p>
+        <div class="q-grid">
+          ${list
+            .map((item, idx) => {
+              const hasAns = appState.ccst.responses[item.id] !== undefined;
+              let cls = 'q-cell';
+              if (idx === appState.ccst.index) cls += ' is-current';
+              else if (hasAns) cls += ' is-answered';
+              return `<button type="button" class="${cls}" data-ccst-nav="${idx}" aria-label="Go to question ${idx + 1}">${idx + 1}</button>`;
+            })
+            .join('')}
+        </div>
+        <div class="rail-legend">
+          <span>Keys 1 to 4 select options</span>
+          <span>Enter advances to next</span>
+        </div>
+      </aside>
+    </div>
+  `;
+
+  root.querySelectorAll('[data-ccst-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.ccst.responses[q.id] = Number(btn.dataset.ccstOpt);
+      renderCcst();
+    });
+  });
+  document.getElementById('btn-ccst-prev')?.addEventListener('click', () => {
+    if (appState.ccst.index > 0) {
+      appState.ccst.index -= 1;
+      renderCcst();
+    }
+  });
+  document.getElementById('btn-ccst-next')?.addEventListener('click', () => {
+    if (appState.ccst.index < list.length - 1) {
+      appState.ccst.index += 1;
+      renderCcst();
+    }
+  });
+  document.getElementById('btn-ccst-submit')?.addEventListener('click', finishCcstQuiz);
+  root.querySelectorAll('[data-ccst-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.ccst.index = Number(btn.dataset.ccstNav);
+      renderCcst();
+    });
+  });
+}
+
+function renderCcstReport(root, headerActions) {
+  const report = appState.ccst.lastReport;
+  if (!report) {
+    appState.ccst.status = 'topics';
+    renderCcstTopics(root, headerActions);
+    return;
+  }
+
+  const pct = report.total > 0 ? Math.round((report.correct / report.total) * 100) : 0;
+  const passed = pct >= 80;
+  const missedQs = report.items.filter((it) => !it.ok).map((it) => it.q);
+
+  headerActions.innerHTML = '<button type="button" class="key key--quiet" id="btn-ccst-topics">All CCST topics</button>';
+  document.getElementById('btn-ccst-topics')?.addEventListener('click', () => {
+    appState.ccst.status = 'topics';
+    renderCcst();
+  });
+
+  const reviewHtml = report.items
+    .map((it, idx) => {
+      const { q, picked, ok } = it;
+      const yourText = picked !== undefined ? q.options[picked] : 'Unanswered';
+      const rightText = q.options[q.answer];
+      const cliHtml = q.cli
+        ? `<div class="graphite-cli" style="margin: var(--space-xs) 0;"><pre class="graphite-cli__body">${escapeHtml(q.cli)}</pre></div>`
+        : '';
+      return `
+        <div class="explanation-box primer-review-item ${ok ? 'explanation-box--pass' : 'explanation-box--fail'}">
+          <div class="explanation-box__head">Q${idx + 1} (${escapeHtml(q.id)} · Obj ${escapeHtml(q.objective)}) — ${ok ? 'Correct' : 'Incorrect'}</div>
+          <p class="explanation-box__body"><strong>${escapeHtml(q.prompt)}</strong></p>
+          ${cliHtml}
+          <p class="explanation-box__body primer-review__ans">Your answer: ${escapeHtml(yourText)}</p>
+          ${!ok ? `<p class="explanation-box__body">Correct answer: <strong>${escapeHtml(rightText)}</strong></p>` : ''}
+          <p class="explanation-box__body primer-review__exp">${escapeHtml(q.explanation)}</p>
+        </div>
+      `;
+    })
+    .join('');
+
+  root.innerHTML = `
+    <div class="cut primer-results">
+      <div class="primer-results__head">
+        <div>
+          <div class="primer-card__num num-mono">${escapeHtml(appState.ccst.title)} · quiz complete</div>
+          <h2 class="section-block__title">${report.correct} / ${report.total} correct (${pct}%)</h2>
+          <p class="view-header__desc">${passed ? 'Solid CCST score on this section. Keep moving through the remaining domains.' : 'Review the explanations below and retry the missed questions.'}</p>
+        </div>
+        <div class="primer-results__actions">
+          <button type="button" class="key key--quiet" id="btn-ccst-retake">Retake quiz</button>
+          ${missedQs.length > 0 ? `<button type="button" class="key key--quiet" id="btn-ccst-retry-missed">Retry missed (${missedQs.length})</button>` : ''}
+          <button type="button" class="key key--primary" id="btn-ccst-all">All CCST topics</button>
+        </div>
+      </div>
+    </div>
+
+    <h3 class="primer-section-label">Answer review</h3>
+    <div class="primer-review-list">${reviewHtml}</div>
+  `;
+
+  document.getElementById('btn-ccst-retake')?.addEventListener('click', () => {
+    startCcstSession({
+      domain: appState.ccst.domain,
+      limit: appState.ccst.limit,
+      shuffle: true,
+      title: appState.ccst.title
+    });
+    renderCcst();
+    window.scrollTo({ top: 0 });
+  });
+  document.getElementById('btn-ccst-retry-missed')?.addEventListener('click', () => {
+    startCcstSession({
+      domain: appState.ccst.domain,
+      limit: PRACTICE_MAX_QUESTIONS,
+      shuffle: false,
+      title: `${appState.ccst.title} — missed`,
+      customQuestions: missedQs
+    });
+    renderCcst();
+    window.scrollTo({ top: 0 });
+  });
+  document.getElementById('btn-ccst-all')?.addEventListener('click', () => {
+    appState.ccst.status = 'topics';
+    renderCcst();
+    window.scrollTo({ top: 0 });
+  });
+}
+
+/* ---------- CCST exam simulation (50 min, 45 questions, graded at the end) ---------- */
+const CCST_EXAM_LENGTH = 45;
+const CCST_EXAM_MINUTES = 50;
+/* Cisco reports CCST as pass/fail and does not publish its cut score; this is a study target only. */
+const CCST_PASS_BENCHMARK = 70;
+
+function resetCcstExam(status = 'idle') {
+  if (appState.ccstExam.timerId) window.clearInterval(appState.ccstExam.timerId);
+  appState.ccstExam = {
+    status,
+    questions: [],
+    index: 0,
+    responses: {},
+    flagged: new Set(),
+    startedAt: 0,
+    endsAt: 0,
+    secondsLeft: 0,
+    timerId: null,
+    lastReport: null
+  };
+}
+
+/* Balanced draw: equal share per official domain, extra questions go to random domains. */
+function buildCcstExam(count) {
+  const base = Math.floor(count / CCST_DOMAINS.length);
+  const extra = count - base * CCST_DOMAINS.length;
+  const bonus = new Set(shuffleArray(CCST_DOMAINS.map((d) => d.id)).slice(0, extra));
+  const picked = [];
+  CCST_DOMAINS.forEach((dom) => {
+    const quota = base + (bonus.has(dom.id) ? 1 : 0);
+    const pool = shuffleArray(CCST_QUESTIONS.filter((q) => q.domain === dom.id));
+    picked.push(...pool.slice(0, quota));
+  });
+  return shuffleArray(picked);
+}
+
+function startCcstExam(length = CCST_EXAM_LENGTH, minutes = CCST_EXAM_MINUTES) {
+  resetCcstExam('running');
+  const ex = appState.ccstExam;
+  const now = Date.now();
+  const count = Math.min(length, CCST_QUESTIONS.length);
+  ex.questions = buildCcstExam(count);
+  ex.startedAt = now;
+  ex.endsAt = now + minutes * 60 * 1000;
+  ex.secondsLeft = minutes * 60;
+  ex.durationSeconds = minutes * 60;
+  /* Timer is based on the wall clock, so it stays correct if the tab is backgrounded. */
+  ex.timerId = window.setInterval(tickCcstExam, 1000);
+  if (appState.view !== 'exam') {
+    switchView('exam');
+  } else {
+    renderExam();
+  }
+  window.scrollTo({ top: 0 });
+}
+
+function tickCcstExam() {
+  const ex = appState.ccstExam;
+  if (ex.status !== 'running') {
+    if (ex.timerId) window.clearInterval(ex.timerId);
+    ex.timerId = null;
+    return;
+  }
+  ex.secondsLeft = Math.max(0, Math.ceil((ex.endsAt - Date.now()) / 1000));
+  const clock = document.getElementById('ccst-exam-clock');
+  if (clock) {
+    clock.textContent = formatClock(ex.secondsLeft);
+    clock.classList.toggle('exam-timer--warn', ex.secondsLeft <= 300);
+  }
+  if (ex.secondsLeft <= 0) gradeCcstExam({ timedOut: true });
+}
+
+function gradeCcstExam({ timedOut = false } = {}) {
+  const ex = appState.ccstExam;
+  if (ex.status !== 'running') return;
+  if (ex.timerId) {
+    window.clearInterval(ex.timerId);
+    ex.timerId = null;
+  }
+
+  let correct = 0;
+  let answered = 0;
+  const items = ex.questions.map((q) => {
+    const picked = ex.responses[q.id];
+    const ok = picked !== undefined && picked === q.answer;
+    if (picked !== undefined) answered += 1;
+    if (ok) correct += 1;
+    if (picked !== undefined) {
+      ccstProgress.answers[q.id] = { picked, correct: ok };
+    }
+    return { q, picked, ok };
+  });
+
+  const domains = CCST_DOMAINS.map((dom) => {
+    const domItems = items.filter((it) => it.q.domain === dom.id);
+    return { dom, right: domItems.filter((it) => it.ok).length, total: domItems.length };
+  });
+
+  const total = ex.questions.length;
+  const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+  ccstProgress.lastExam = { correct, total, pct, at: new Date().toISOString() };
+  saveCcstProgress();
+
+  const maxDuration = ex.durationSeconds || CCST_EXAM_MINUTES * 60;
+  ex.lastReport = {
+    correct,
+    total,
+    answered,
+    pct,
+    items,
+    domains,
+    timedOut,
+    usedSeconds: Math.min(maxDuration, Math.round((Date.now() - ex.startedAt) / 1000))
+  };
+  ex.status = 'report';
+  updateTopbarMetrics();
+  renderExam();
+  window.scrollTo({ top: 0 });
+}
+
+function submitCcstExam() {
+  const ex = appState.ccstExam;
+  const answered = Object.keys(ex.responses).length;
+  if (answered < ex.questions.length) {
+    const ok = window.confirm(`You have answered ${answered} of ${ex.questions.length} questions. Submit the exam now?`);
+    if (!ok) return;
+  }
+  gradeCcstExam();
+}
+
+function abandonCcstExam() {
+  if (!window.confirm('Abandon this exam? Nothing will be graded or saved.')) return;
+  resetCcstExam('idle');
+  renderExam();
+}
+
+function renderCcstExamSetup(root, headerActions) {
+  const lastExam = ccstProgress.lastExam;
+  headerActions.innerHTML = lastExam
+    ? `<span class="num-mono">Last exam: ${lastExam.correct}/${lastExam.total} (${lastExam.pct}%)</span>`
+    : '';
+  root.innerHTML = `
+    <div class="cut exam-setup">
+      <h2 class="section-block__title">Configure your CCST Networking (100-150) simulation</h2>
+      <p class="view-header__desc">Questions are drawn evenly across all 6 official CCST domains (Standards &amp; Concepts, Addressing &amp; Subnetting, Endpoints &amp; Media, Infrastructure, Diagnosing Problems, Security). The real Cisco 100-150 exam runs 50 minutes with roughly 40–50 questions.</p>
+      <div class="exam-setup__grid">
+        <div class="exam-option">
+          <div class="progression-step__num">Quick mock (25 min)</div>
+          <h3 class="progression-step__title">20 questions</h3>
+          <p class="progression-step__desc">Fast timed pacing check across all 6 CCST domains with domain breakdown at the end.</p>
+          <div class="exam-option__action">
+            <button type="button" class="key key--quiet" data-start-ccst-exam="20" data-ccst-mins="25">Start 20-question exam</button>
+          </div>
+        </div>
+        <div class="exam-option">
+          <div class="progression-step__num">Full exam (50 min)</div>
+          <h3 class="progression-step__title">45 questions</h3>
+          <p class="progression-step__desc">Matches the real CCST 100-150 pacing: 45 questions in 50 minutes, balanced across all 6 domains.</p>
+          <div class="exam-option__action">
+            <button type="button" class="key key--primary" data-start-ccst-exam="45" data-ccst-mins="50">Start 45-question exam</button>
+          </div>
+        </div>
+      </div>
+      <div class="view-header__actions">
+        <button type="button" class="key key--quiet" data-start-ccst-exam="60" data-ccst-mins="65">Extended 60-question endurance drill (65 min)</button>
+      </div>
+    </div>
+  `;
+  root.querySelectorAll('[data-start-ccst-exam]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      startCcstExam(Number(btn.dataset.startCcstExam), Number(btn.dataset.ccstMins));
+    });
+  });
+}
+
+function renderCcstExamRunning(root, headerActions) {
+  const ex = appState.ccstExam;
+  const list = ex.questions;
+  const q = list[ex.index];
+  const picked = ex.responses[q.id];
+  const answeredCount = Object.keys(ex.responses).length;
+  const flaggedCount = ex.flagged.size;
+  const isLast = ex.index === list.length - 1;
+  const isFlagged = ex.flagged.has(q.id);
+
+  headerActions.innerHTML = `
+    <span class="exam-timer ${ex.secondsLeft <= 300 ? 'exam-timer--warn' : ''}" id="ccst-exam-clock" aria-live="off">${formatClock(ex.secondsLeft)}</span>
+    <button type="button" class="key key--quiet" id="btn-ccst-exam-abandon">Abandon</button>
+    <button type="button" class="key key--primary" id="btn-ccst-exam-submit">Submit exam (${answeredCount}/${list.length})</button>
+  `;
+  document.getElementById('btn-ccst-exam-submit')?.addEventListener('click', submitCcstExam);
+  document.getElementById('btn-ccst-exam-abandon')?.addEventListener('click', abandonCcstExam);
+
+  const cliHtml = q.cli
+    ? `<div class="graphite-cli"><div class="graphite-cli__head"><span>Cisco IOS output</span><span class="num-mono">Item ${ex.index + 1}</span></div><pre class="graphite-cli__body">${escapeHtml(q.cli)}</pre></div>`
+    : '';
+
+  const optionsHtml = q.options
+    .map((opt, i) => {
+      const isSel = picked === i;
+      return `
+        <button type="button" class="option-btn ${isSel ? 'is-selected' : ''}" data-ccst-exam-opt="${i}" aria-pressed="${isSel ? 'true' : 'false'}">
+          <span class="option-btn__key">${i + 1}</span>
+          <span class="option-btn__text">${escapeHtml(opt)}</span>
+          <span class="option-btn__state">${isSel ? 'Selected' : ''}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  root.innerHTML = `
+    <div class="quiz-layout">
+      <div class="cut quiz-stage">
+        <div class="quiz-meta">
+          <div class="quiz-meta__tags">
+            <span>CCST 100-150 exam simulation</span>
+            <span class="meta-sep">/</span>
+            <span>Domain not shown, as on the real exam</span>
+          </div>
+          <div class="quiz-id">Question ${ex.index + 1} of ${list.length}</div>
+        </div>
+
+        <h2 class="quiz-prompt">${escapeHtml(q.prompt)}</h2>
+        ${cliHtml}
+
+        <div class="options-list" role="group" aria-label="Answer choices">
+          ${optionsHtml}
+        </div>
+
+        <div class="quiz-controls">
+          <div class="quiz-controls__left">
+            <button type="button" class="key key--quiet" id="btn-ccst-exam-prev" ${ex.index === 0 ? 'disabled' : ''}>Previous</button>
+            <button type="button" class="key key--quiet" id="btn-ccst-exam-flag" aria-pressed="${isFlagged ? 'true' : 'false'}">${isFlagged ? 'Unflag' : 'Flag for review'}</button>
+          </div>
+          <div class="quiz-controls__right">
+            <button type="button" class="key key--primary" id="btn-ccst-exam-next" ${isLast ? 'disabled' : ''}>Next</button>
+          </div>
+        </div>
+      </div>
+
+      <aside class="cut quiz-rail" aria-label="Exam navigator">
+        <h2 class="quiz-rail__title">Exam navigator</h2>
+        <p class="quiz-rail__meta">${answeredCount} of ${list.length} answered · ${flaggedCount} flagged</p>
+        <div class="q-grid">
+          ${list
+            .map((item, idx) => {
+              const hasAns = ex.responses[item.id] !== undefined;
+              let cls = 'q-cell';
+              if (idx === ex.index) cls += ' is-current';
+              else if (hasAns) cls += ' is-answered';
+              if (ex.flagged.has(item.id)) cls += ' is-flagged';
+              return `<button type="button" class="${cls}" data-ccst-exam-nav="${idx}" aria-label="Go to question ${idx + 1}">${idx + 1}</button>`;
+            })
+            .join('')}
+        </div>
+        <div class="rail-legend">
+          <span>Keys 1 to 4 select an answer</span>
+          <span>F flags, Enter goes next</span>
+        </div>
+      </aside>
+    </div>
+  `;
+
+  root.querySelectorAll('[data-ccst-exam-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ex.responses[q.id] = Number(btn.dataset.ccstExamOpt);
+      renderExam();
+    });
+  });
+  document.getElementById('btn-ccst-exam-prev')?.addEventListener('click', () => {
+    if (ex.index > 0) {
+      ex.index -= 1;
+      renderExam();
+    }
+  });
+  document.getElementById('btn-ccst-exam-next')?.addEventListener('click', () => {
+    if (ex.index < list.length - 1) {
+      ex.index += 1;
+      renderExam();
+    }
+  });
+  document.getElementById('btn-ccst-exam-flag')?.addEventListener('click', () => {
+    if (ex.flagged.has(q.id)) ex.flagged.delete(q.id);
+    else ex.flagged.add(q.id);
+    renderExam();
+  });
+  root.querySelectorAll('[data-ccst-exam-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ex.index = Number(btn.dataset.ccstExamNav);
+      renderExam();
+    });
+  });
+}
+
+function renderCcstExamReport(root, headerActions) {
+  const report = appState.ccstExam.lastReport;
+  if (!report) {
+    resetCcstExam('idle');
+    renderExam();
+    return;
+  }
+
+  headerActions.innerHTML = `
+    <button type="button" class="key key--quiet" id="btn-ccst-exam-back">Exam setup</button>
+    <button type="button" class="key key--primary" id="btn-ccst-exam-new">New 45-question exam</button>
+  `;
+  document.getElementById('btn-ccst-exam-back')?.addEventListener('click', () => {
+    resetCcstExam('idle');
+    renderExam();
+    window.scrollTo({ top: 0 });
+  });
+  document.getElementById('btn-ccst-exam-new')?.addEventListener('click', () => {
+    startCcstExam(CCST_EXAM_LENGTH, CCST_EXAM_MINUTES);
+  });
+
+  const passed = report.pct >= CCST_PASS_BENCHMARK;
+
+  const domainRows = report.domains
+    .filter((d) => d.total > 0)
+    .map((d) => {
+      const domPct = Math.round((d.right / d.total) * 100);
+      const strong = domPct >= CCST_PASS_BENCHMARK;
+      return `
+        <tr>
+          <td><span class="domain-name">${escapeHtml(d.dom.code)} ${escapeHtml(d.dom.name)}</span></td>
+          <td data-label="Score"><span class="num-mono">${d.right}/${d.total}</span></td>
+          <td data-label="Accuracy"><span class="num-mono">${domPct}%</span></td>
+          <td data-label="Verdict"><span class="status-text ${strong ? 'status-text--pass' : 'status-text--fail'}">${strong ? 'Strong' : 'Review domain'}</span></td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  const reviewHtml = report.items
+    .map((it, idx) => {
+      const { q, picked, ok } = it;
+      const yourText = picked !== undefined ? q.options[picked] : 'Unanswered';
+      const rightText = q.options[q.answer];
+      const cliHtml = q.cli
+        ? `<div class="graphite-cli" style="margin: var(--space-xs) 0;"><pre class="graphite-cli__body">${escapeHtml(q.cli)}</pre></div>`
+        : '';
+      return `
+        <div class="explanation-box primer-review-item ${ok ? 'explanation-box--pass' : 'explanation-box--fail'}">
+          <div class="explanation-box__head">Q${idx + 1} (${escapeHtml(q.id)} · Obj ${escapeHtml(q.objective)}) — ${ok ? 'Correct' : 'Incorrect'}</div>
+          <p class="explanation-box__body"><strong>${escapeHtml(q.prompt)}</strong></p>
+          ${cliHtml}
+          <p class="explanation-box__body primer-review__ans">Your answer: ${escapeHtml(yourText)}</p>
+          ${!ok ? `<p class="explanation-box__body">Correct answer: <strong>${escapeHtml(rightText)}</strong></p>` : ''}
+          <p class="explanation-box__body primer-review__exp">${escapeHtml(q.explanation)}</p>
+        </div>
+      `;
+    })
+    .join('');
+
+  root.innerHTML = `
+    <div class="cut exam-report">
+      <div class="exam-score-hero">
+        <div>
+          <div class="stat-cell__label">Exam score</div>
+          <div class="exam-score-num">${report.pct}%</div>
+        </div>
+        <div>
+          <span class="status-text ${passed ? 'status-text--pass' : 'status-text--fail'}" style="font-size: var(--text-xl);">
+            ${passed ? 'Above practice benchmark' : 'Below practice benchmark'}
+          </span>
+          <div class="stat-cell__sub">${report.correct} of ${report.total} correct · ${report.answered} answered · time used ${formatClock(report.usedSeconds)}${report.timedOut ? ' · time ran out, graded automatically' : ''}</div>
+        </div>
+      </div>
+      <p class="view-header__desc" style="margin-top: var(--space-sm);">Cisco reports CCST as pass or fail only and does not publish its cut score. The ${CCST_PASS_BENCHMARK}% benchmark is a study target, not an official result.</p>
+
+      <h3 class="section-block__title" style="margin: var(--space-xl) 0 var(--space-sm);">Domain breakdown</h3>
+      <table class="ledger-table">
+        <thead>
+          <tr>
+            <th scope="col">Exam domain</th>
+            <th scope="col">Score</th>
+            <th scope="col">Accuracy</th>
+            <th scope="col">Verdict</th>
+          </tr>
+        </thead>
+        <tbody>${domainRows}</tbody>
+      </table>
+    </div>
+
+    <h3 class="primer-section-label">Answer review</h3>
+    <div class="primer-review-list">${reviewHtml}</div>
+  `;
+}
+
+function renderCcstExam(root, headerActions) {
+  if (!root || !headerActions) return;
+  if (appState.ccstExam.status === 'running') {
+    renderCcstExamRunning(root, headerActions);
+  } else if (appState.ccstExam.status === 'report') {
+    renderCcstExamReport(root, headerActions);
+  } else {
+    renderCcstExamSetup(root, headerActions);
+  }
+}
+
+function renderCcst() {
+  updateTopbarMetrics();
+  const root = document.getElementById('ccst-root');
+  const headerActions = document.getElementById('ccst-header-actions');
+  if (!root || !headerActions) return;
+
+  if (appState.ccst.status === 'running') {
+    renderCcstRunning(root, headerActions);
+  } else if (appState.ccst.status === 'report') {
+    renderCcstReport(root, headerActions);
+  } else {
+    renderCcstTopics(root, headerActions);
+  }
+}
+
 /* Boot */
 populateDomainSelects();
 readUrlState();
 bindEvents();
+updateTopbarMetrics();
 switchView(appState.view);

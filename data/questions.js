@@ -48,6 +48,14 @@ export const DIFFICULTY_LEVELS = [
 
 export const CCNA_RESOURCES = [
   {
+    id: 'ccst-blueprint',
+    name: 'Cisco CCST Networking (100-150) Exam Topics',
+    format: 'Official Cisco blueprint (6 domains, 50-minute exam)',
+    url: 'https://learningnetwork.cisco.com/s/ccst-networking-exam-topics',
+    bestFor: 'Official entry-level Cisco networking certification objectives: standards, addressing, endpoints/media, infrastructure, diagnosing problems, and security.',
+    domains: ['Network Fundamentals', 'Network Access', 'IP Connectivity', 'IP Services', 'Security Fundamentals']
+  },
+  {
     id: 'jeremy',
     name: "Jeremy's IT Lab",
     format: 'Free YouTube course, Anki flashcards, Packet Tracer labs',
