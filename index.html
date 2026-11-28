@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CCNA 200-301 Exam Workbench</title>
+  <meta name="description" content="Categorized CCNA 200-301 practice quizzes from basic to advanced, Boson ExSim-style timed exams, IPv4 subnetting drills, and Cisco IOS CLI flashcards.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles/tokens.css">
+  <link rel="stylesheet" href="./styles/base.css">
+  <link rel="stylesheet" href="./styles/app.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to workbench</a>
+
+  <header class="app-topbar">
+    <div class="app-topbar__inner">
+      <a class="brand-mark" href="#overview" id="brand-home" aria-label="CCNA 200-301 Exam Workbench home">
+        <span class="brand-mark__code">200-301</span>
+        <span>CCNA Workbench</span>
+      </a>
+
+      <nav class="primary-nav" role="tablist" aria-label="Study modes">
+        <button type="button" class="nav-tab" role="tab" id="tab-overview" aria-controls="view-overview" aria-selected="true" data-view="overview">
+          Study map
+        </button>
+        <button type="button" class="nav-tab" role="tab" id="tab-practice" aria-controls="view-practice" aria-selected="false" data-view="practice">
+          Practice quiz
+          <span class="nav-tab__count" id="nav-count-practice">120</span>
+        </button>
+        <button type="button" class="nav-tab" role="tab" id="tab-lab" aria-controls="view-lab" aria-selected="false" data-view="lab">
+          Lab workspace
+          <span class="nav-tab__count" id="nav-count-labs">12</span>
+        </button>
+        <button type="button" class="nav-tab" role="tab" id="tab-exam" aria-controls="view-exam" aria-selected="false" data-view="exam">
+          Exam sim
+        </button>
+        <button type="button" class="nav-tab" role="tab" id="tab-subnet" aria-controls="view-subnet" aria-selected="false" data-view="subnet">
+          Subnetting lab
+        </button>
+        <button type="button" class="nav-tab" role="tab" id="tab-flashcards" aria-controls="view-flashcards" aria-selected="false" data-view="flashcards">
+          CLI flashcards
+          <span class="nav-tab__count" id="nav-count-flashcards">16</span>
+        </button>
+        <button type="button" class="nav-tab" role="tab" id="tab-resources" aria-controls="view-resources" aria-selected="false" data-view="resources">
+          Resources
+        </button>
+      </nav>
+
+      <div class="topbar-meta">
+        <div class="readiness-readout" aria-live="polite">
+          <span class="readiness-readout__label">Accuracy</span>
+          <span class="readiness-readout__value" id="topbar-accuracy">0%</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="app-main">
+    <noscript>
+      <div class="cut empty-state">
+        <h1 class="empty-state__title">JavaScript is required for the interactive quiz engine</h1>
+        <p class="empty-state__desc">Enable JavaScript in your browser to run categorized CCNA 200-301 quizzes, timed Boson ExSim-style exams, the IPv4 subnetting drill generator, and CLI flashcards.</p>
+      </div>
+    </noscript>
+
+    <!-- =====================================================
+         VIEW 1: STUDY MAP (DOMAIN READINESS LEDGER)
+         ===================================================== -->
+    <section id="view-overview" class="view-panel" role="tabpanel" aria-labelledby="tab-overview">
+      <div class="view-header">
+        <div>
+          <h1 class="view-header__title">CCNA 200-301 study map</h1>
+          <p class="view-header__desc">Work through all six Cisco exam domains from basic fundamentals to advanced Boson ExSim-style troubleshooting, paired with Packet Tracer CLI labs and subnetting drills.</p>
+        </div>
+        <div class="view-header__actions">
+          <button type="button" class="key key--quiet" id="btn-drill-missed">Drill missed (<span id="missed-count-btn">0</span>)</button>
+          <button type="button" class="key key--primary" id="btn-start-recommended">Start practice quiz</button>
+        </div>
+      </div>
+
+      <div class="stat-strip" aria-label="Study progress summary">
+        <div class="stat-cell stat-cell--accent">
+          <div class="stat-cell__label">Questions mastered</div>
+          <div class="stat-cell__value" id="stat-mastered">0/120</div>
+          <div class="stat-cell__sub" id="stat-attempted-sub">0 attempted across 6 domains</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-cell__label">Overall accuracy</div>
+          <div class="stat-cell__value" id="stat-accuracy">0%</div>
+          <div class="stat-cell__sub">Target 82.5% (825/1000 exam score)</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-cell__label">Subnetting streak</div>
+          <div class="stat-cell__value" id="stat-subnet-streak">0</div>
+          <div class="stat-cell__sub" id="stat-subnet-total">0 drills solved</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-cell__label">Flagged for review</div>
+          <div class="stat-cell__value" id="stat-flagged">0</div>
+          <div class="stat-cell__sub">Bookmark tricky IOS outputs</div>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="section-block__head">
+          <h2 class="section-block__title">Progression path: basic to advanced</h2>
+          <span class="section-block__note">Recommended study order across all 120 questions</span>
+        </div>
+        <div class="progression-grid" id="progression-grid"></div>
+      </div>
+
+      <div class="section-block">
+        <div class="section-block__head">
+          <h2 class="section-block__title">Official CCNA 200-301 domain ledger</h2>
+          <button type="button" class="key key--danger" id="btn-reset-progress">Reset saved progress</button>
+        </div>
+        <table class="ledger-table">
+          <thead>
+            <tr>
+              <th scope="col">Exam domain</th>
+              <th scope="col">Weight</th>
+              <th scope="col">Completed</th>
+              <th scope="col">Accuracy</th>
+              <th scope="col">Status</th>
+              <th scope="col">Drill by tier</th>
+            </tr>
+          </thead>
+          <tbody id="domain-ledger-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- =====================================================
+         VIEW 2: PRACTICE QUIZ WORKBENCH
+         ===================================================== -->
+    <section id="view-practice" class="view-panel" role="tabpanel" aria-labelledby="tab-practice" hidden>
+      <div class="view-header">
+        <div>
+          <h1 class="view-header__title">Categorized practice quiz</h1>
+          <p class="view-header__desc">Filter by official domain, difficulty tier, or resource style. Use keys 1 to 4 to select answers, Enter to check or advance, and F to flag.</p>
+        </div>
+        <div class="view-header__actions">
+          <button type="button" class="key key--quiet" id="btn-shuffle-quiz">Shuffle queue</button>
+        </div>
+      </div>
+
+      <div class="filter-bar" role="region" aria-label="Question filters">
+        <div class="filter-bar__group">
+          <label class="sr-only" for="filter-domain">Filter by domain</label>
+          <select id="filter-domain" class="field-select" aria-label="Filter by exam domain">
+            <option value="all">All 6 CCNA domains</option>
+          </select>
+
+          <div class="tray" role="group" aria-label="Filter by difficulty level" id="filter-level-tray">
+            <button type="button" class="tray__btn" data-level="all" aria-pressed="true">All tiers</button>
+            <button type="button" class="tray__btn" data-level="basic" aria-pressed="false">Basic</button>
+            <button type="button" class="tray__btn" data-level="intermediate" aria-pressed="false">Intermediate</button>
+            <button type="button" class="tray__btn" data-level="advanced" aria-pressed="false">Advanced</button>
+          </div>
+        </div>
+
+        <div class="filter-bar__group">
+          <div class="tray" role="group" aria-label="Filter by queue" id="filter-queue-tray">
+            <button type="button" class="tray__btn" data-queue="all" aria-pressed="true">All</button>
+            <button type="button" class="tray__btn" data-queue="cli" aria-pressed="false">Packet Tracer CLI</button>
+            <button type="button" class="tray__btn" data-queue="missed" aria-pressed="false">Missed</button>
+            <button type="button" class="tray__btn" data-queue="flagged" aria-pressed="false">Flagged</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="quiz-layout" id="practice-layout">
+        <div class="cut quiz-stage" id="practice-stage"></div>
+        <aside class="cut quiz-rail" aria-label="Question navigator" id="practice-rail"></aside>
+      </div>
+    </section>
+
+    <!-- =====================================================
+         VIEW 2B: PACKET TRACER-STYLE LAB WORKSPACE
+         ===================================================== -->
+    <section id="view-lab" class="view-panel" role="tabpanel" aria-labelledby="tab-lab" hidden>
+      <div class="view-header">
+        <div>
+          <h1 class="view-header__title">Packet Tracer lab workspace</h1>
+          <p class="view-header__desc">Interactive topology and Cisco IOS CLI simulator. Click any router, switch, or PC to open its console, configure interfaces and protocols, and verify live objectives.</p>
+        </div>
+      </div>
+      <div id="lab-workspace-root"></div>
+    </section>
+
+    <!-- =====================================================
+         VIEW 3: TIMED EXAM SIMULATION (BOSON EXSIM STYLE)
+         ===================================================== -->
+    <section id="view-exam" class="view-panel" role="tabpanel" aria-labelledby="tab-exam" hidden>
+      <div class="view-header">
+        <div>
+          <h1 class="view-header__title">Timed exam simulation</h1>
+          <p class="view-header__desc">Blueprint-weighted CCNA 200-301 simulation modeled on Boson ExSim. Answers and explanations stay hidden until you grade the exam.</p>
+        </div>
+        <div class="view-header__actions" id="exam-header-actions"></div>
+      </div>
+
+      <div id="exam-container"></div>
+    </section>
+
+    <!-- =====================================================
+         VIEW 4: INFINITE IPv4 SUBNETTING SPEED LAB
+         ===================================================== -->
+    <section id="view-subnet" class="view-panel" role="tabpanel" aria-labelledby="tab-subnet" hidden>
+      <div class="view-header">
+        <div>
+          <h1 class="view-header__title">IPv4 subnetting speed lab</h1>
+          <p class="view-header__desc">Infinite Keith Barker and NetworkChuck style subnetting drills. Solve network IDs, broadcast addresses, usable host ranges, and wildcard masks with magic-number breakdowns.</p>
+        </div>
+        <div class="view-header__actions">
+          <div class="tray" role="group" aria-label="Subnetting difficulty" id="subnet-level-tray">
+            <button type="button" class="tray__btn" data-subnet-level="basic" aria-pressed="true">Basic (/24–/30)</button>
+            <button type="button" class="tray__btn" data-subnet-level="intermediate" aria-pressed="false">Intermediate (/16–/23)</button>
+            <button type="button" class="tray__btn" data-subnet-level="advanced" aria-pressed="false">Advanced (Wildcard &amp; /8–/30)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="subnet-layout">
+        <div class="cut subnet-card" id="subnet-stage"></div>
+
+        <aside class="cut subnet-reference" aria-label="CIDR quick reference">
+          <h2 class="quiz-rail__title">CIDR &amp; block size reference</h2>
+          <p class="quiz-rail__meta">Magic number = 256 minus the interesting subnet mask octet.</p>
+          <table class="cheat-table">
+            <thead>
+              <tr>
+                <th scope="col">Prefix</th>
+                <th scope="col">Last octet</th>
+                <th scope="col">Block size</th>
+                <th scope="col">Usable hosts</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>/24</td><td>.0</td><td>256</td><td>254</td></tr>
+              <tr><td>/25</td><td>.128</td><td>128</td><td>126</td></tr>
+              <tr><td>/26</td><td>.192</td><td>64</td><td>62</td></tr>
+              <tr><td>/27</td><td>.224</td><td>32</td><td>30</td></tr>
+              <tr><td>/28</td><td>.240</td><td>16</td><td>14</td></tr>
+              <tr><td>/29</td><td>.248</td><td>8</td><td>6</td></tr>
+              <tr><td>/30</td><td>.252</td><td>4</td><td>2</td></tr>
+            </tbody>
+          </table>
+        </aside>
+      </div>
+    </section>
+
+    <!-- =====================================================
+         VIEW 5: CLI & CONCEPT FLASHCARDS (ANKI STYLE)
+         ===================================================== -->
+    <section id="view-flashcards" class="view-panel" role="tabpanel" aria-labelledby="tab-flashcards" hidden>
+      <div class="view-header">
+        <div>
+          <h1 class="view-header__title">Cisco IOS CLI &amp; Anki flashcards</h1>
+          <p class="view-header__desc">Active-recall drills inspired by Jeremy's IT Lab Anki decks and Packet Tracer labs. Rate each card to schedule harder commands back sooner.</p>
+        </div>
+        <div class="view-header__actions">
+          <label class="sr-only" for="flashcard-domain-select">Filter flashcards by domain</label>
+          <select id="flashcard-domain-select" class="field-select" aria-label="Filter flashcards by domain">
+            <option value="all">All domains</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="flashcard-shell" id="flashcard-stage"></div>
+    </section>
+
+    <!-- =====================================================
+         VIEW 6: CURATED CCNA RESOURCES
+         ===================================================== -->
+    <section id="view-resources" class="view-panel" role="tabpanel" aria-labelledby="tab-resources" hidden>
+      <div class="view-header">
+        <div>
+          <h1 class="view-header__title">CCNA 200-301 study stack</h1>
+          <p class="view-header__desc">The highest-signal free courses, lab simulators, and practice exams paired with this workbench.</p>
+        </div>
+      </div>
+
+      <div class="resource-list" id="resource-list"></div>
+
+      <div class="section-block">
+        <div class="section-block__head">
+          <h2 class="section-block__title">Suggested weekly exam workflow</h2>
+        </div>
+        <table class="ledger-table">
+          <thead>
+            <tr>
+              <th scope="col">Step</th>
+              <th scope="col">Resource</th>
+              <th scope="col">Action in this workbench</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-label="Step"><span class="domain-name">1. Learn concept</span></td>
+              <td data-label="Resource">Jeremy's IT Lab video + Keith Barker / NetworkChuck refresher</td>
+              <td data-label="Action">Complete the domain's Basic tier questions</td>
+            </tr>
+            <tr>
+              <td data-label="Step"><span class="domain-name">2. Build in CLI</span></td>
+              <td data-label="Resource">Cisco Packet Tracer lab file for the topic</td>
+              <td data-label="Action">Drill Intermediate questions + CLI Flashcards</td>
+            </tr>
+            <tr>
+              <td data-label="Step"><span class="domain-name">3. Speed &amp; math</span></td>
+              <td data-label="Resource">Keith Barker subnetting drills</td>
+              <td data-label="Action">Hit a 10-question streak in the Subnetting Lab</td>
+            </tr>
+            <tr>
+              <td data-label="Step"><span class="domain-name">4. Exam readiness</span></td>
+              <td data-label="Resource">Boson ExSim-Max practice exams</td>
+              <td data-label="Action">Pass 40-question Timed Exam Sim at 82.5%+ and clear Missed queue</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./scripts/app.js"></script>
+</body>
+</html>
