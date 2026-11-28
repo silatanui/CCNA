@@ -8,7 +8,6 @@ import {
 import { renderLabWorkspace, CCNA_LABS } from './lab-sim.js';
 import { PRIMER_MODULES } from '../data/primer.js';
 import { PRIMER_MEDIA } from '../data/primer-media.js';
-import { CCST_DOMAINS, CCST_QUESTIONS } from '../data/ccst-questions.js';
 
 const STORAGE_KEY = 'ccna_workbench_v1';
 
@@ -76,55 +75,11 @@ function savePrimerProgress() {
   }
 }
 
-const CCST_STORAGE_KEY = 'ccna_ccst_v1';
-
-function loadCcstProgress() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(CCST_STORAGE_KEY) || 'null');
-    if (parsed && parsed.answers && typeof parsed.answers === 'object') return parsed;
-  } catch {
-    /* corrupt or unavailable storage: start fresh */
-  }
-  return { answers: {} };
-}
-
-const ccstProgress = loadCcstProgress();
-
-function saveCcstProgress() {
-  try {
-    localStorage.setItem(CCST_STORAGE_KEY, JSON.stringify(ccstProgress));
-  } catch {
-    /* storage unavailable */
-  }
-}
-
 const PRACTICE_MAX_QUESTIONS = 40;
 
 const appState = {
-  track: 'ccna', // 'ccna' | 'ccst'
-  view: 'home',  // 'home' | 'overview' | 'primer' | 'practice' | 'ccst' | 'lab' | 'exam' | 'subnet' | 'flashcards' | 'resources'
+  view: 'overview', // 'overview' | 'primer' | 'practice' | 'lab' | 'exam' | 'subnet' | 'flashcards' | 'resources'
   primer: { moduleId: null, mode: 'lessons', quizIndex: 0, draft: {}, showResults: false },
-  ccst: {
-    status: 'topics', // 'topics' | 'running' | 'report'
-    domain: 'all',
-    limit: 20,
-    title: '',
-    questions: [],
-    index: 0,
-    responses: {}, // { [qId]: number }
-    lastReport: null
-  },
-  ccstExam: {
-    status: 'idle', // 'idle' | 'running' | 'report'
-    questions: [],
-    index: 0,
-    responses: {}, // { [qId]: number }
-    flagged: new Set(),
-    endsAt: 0,
-    secondsLeft: 0,
-    timerId: null,
-    lastReport: null
-  },
   practice: {
     status: 'topics', // 'topics' | 'running' | 'report'
     domain: 'all',
@@ -202,12 +157,7 @@ function shuffleArray(arr) {
 }
 
 function syncUrlState() {
-  if (appState.view === 'home') {
-    window.history.replaceState(null, '', window.location.pathname);
-    return;
-  }
   const params = new URLSearchParams();
-  params.set('track', appState.track);
   params.set('view', appState.view);
   if (appState.view === 'primer' && appState.primer.moduleId) {
     params.set('module', appState.primer.moduleId);
@@ -224,21 +174,11 @@ function syncUrlState() {
 
 function readUrlState() {
   const params = new URLSearchParams(window.location.search);
-  const track = params.get('track');
   const view = params.get('view');
-  const validViews = ['home', 'overview', 'primer', 'practice', 'ccst', 'lab', 'exam', 'subnet', 'flashcards', 'resources'];
+  const validViews = ['overview', 'primer', 'practice', 'lab', 'exam', 'subnet', 'flashcards', 'resources'];
 
-  if (track === 'ccst' || track === 'ccna') {
-    appState.track = track;
-    if (!view) {
-      appState.view = track === 'ccst' ? 'ccst' : 'overview';
-    }
-  }
   if (view && validViews.includes(view)) {
     appState.view = view;
-    if (!track) {
-      appState.track = view === 'ccst' ? 'ccst' : 'ccna';
-    }
   }
   const moduleParam = params.get('module');
   if (moduleParam && PRIMER_MODULES.some((m) => m.id === moduleParam)) {
@@ -276,51 +216,10 @@ function readUrlState() {
 }
 
 /* =========================================================
- * Navigation, Track Switching & View Switching
+ * Navigation & View Switching
  * ========================================================= */
-function applyTrack(track) {
-  appState.track = track === 'ccst' ? 'ccst' : 'ccna';
-  const isCcst = appState.track === 'ccst';
-
-  const codeEl = document.getElementById('brand-code');
-  const nameEl = document.getElementById('brand-name');
-  const crumbTrackEl = document.getElementById('crumb-track');
-  if (codeEl) codeEl.textContent = isCcst ? '100-150' : '200-301';
-  if (nameEl) nameEl.textContent = isCcst ? 'CCST Workbench' : 'CCNA Workbench';
-  if (crumbTrackEl) crumbTrackEl.textContent = isCcst ? 'CCST 100-150' : 'CCNA 200-301';
-
-  document.querySelectorAll('[data-tracks]').forEach((el) => {
-    const allowed = el.dataset.tracks.split(/\s+/);
-    el.hidden = !allowed.includes(appState.track);
-  });
-
-  if (appState.view === 'home') {
-    document.title = 'Cisco Networking Revision Hub — CCST 100-150 & CCNA 200-301';
-  } else {
-    document.title = isCcst ? 'CCST Networking (100-150) Workbench' : 'CCNA 200-301 Exam Workbench';
-  }
-}
-
-function renderHome() {
-  const ccstDone = CCST_QUESTIONS.filter((q) => ccstProgress.answers[q.id]?.correct).length;
-  const ccnaDone = CCNA_QUESTIONS.filter((q) => progress.answers[q.id]?.correct).length;
-  const ccstEl = document.getElementById('hub-ccst-progress');
-  const ccnaEl = document.getElementById('hub-ccna-progress');
-  if (ccstEl) ccstEl.textContent = `${ccstDone}/${CCST_QUESTIONS.length} mastered`;
-  if (ccnaEl) ccnaEl.textContent = `${ccnaDone}/${CCNA_QUESTIONS.length} mastered`;
-
-  const ccstMeter = document.getElementById('hub-ccst-meter');
-  const ccnaMeter = document.getElementById('hub-ccna-meter');
-  if (ccstMeter) ccstMeter.style.width = `${CCST_QUESTIONS.length ? (ccstDone / CCST_QUESTIONS.length) * 100 : 0}%`;
-  if (ccnaMeter) ccnaMeter.style.width = `${CCNA_QUESTIONS.length ? (ccnaDone / CCNA_QUESTIONS.length) * 100 : 0}%`;
-}
-
 function switchView(viewId) {
   appState.view = viewId;
-  const isHome = viewId === 'home';
-  document.body.classList.toggle('is-landing', isHome);
-
-  applyTrack(appState.track);
 
   document.querySelectorAll('.nav-tab').forEach((tab) => {
     const active = tab.dataset.view === viewId;
@@ -335,11 +234,9 @@ function switchView(viewId) {
   syncUrlState();
   updateTopbarMetrics();
 
-  if (isHome) renderHome();
   if (viewId === 'overview') renderOverview();
   if (viewId === 'primer') renderPrimer();
   if (viewId === 'practice') renderPractice();
-  if (viewId === 'ccst') renderCcst();
   if (viewId === 'lab') renderLabWorkspace(document.getElementById('lab-workspace-root'));
   if (viewId === 'exam') renderExam();
   if (viewId === 'subnet') renderSubnetLab();
@@ -348,8 +245,7 @@ function switchView(viewId) {
 }
 
 function updateTopbarMetrics() {
-  const isCcst = appState.track === 'ccst';
-  const entries = isCcst ? Object.values(ccstProgress.answers) : Object.values(progress.answers);
+  const entries = Object.values(progress.answers);
   const attempted = entries.length;
   const correct = entries.filter((e) => e.correct).length;
   const pct = attempted > 0 ? Math.round((correct / attempted) * 100) : 0;
@@ -357,7 +253,7 @@ function updateTopbarMetrics() {
   const accEl = document.getElementById('topbar-accuracy');
   if (accEl) accEl.textContent = `${pct}%`;
 
-  const total = isCcst ? CCST_QUESTIONS.length : CCNA_QUESTIONS.length;
+  const total = CCNA_QUESTIONS.length;
   const missed = attempted - correct;
   const setText = (id, value) => {
     const el = document.getElementById(id);
@@ -365,7 +261,7 @@ function updateTopbarMetrics() {
   };
   setText('side-mastered', `${correct}/${total}`);
   setText('side-missed', String(missed));
-  setText('side-flagged', isCcst ? '—' : String(progress.flagged.length));
+  setText('side-flagged', String(progress.flagged.length));
   const okBar = document.getElementById('side-meter-ok');
   const badBar = document.getElementById('side-meter-bad');
   if (okBar) okBar.style.width = `${total ? (correct / total) * 100 : 0}%`;
@@ -379,9 +275,6 @@ function updateTopbarMetrics() {
 
   const pracCount = document.getElementById('nav-count-practice');
   if (pracCount) pracCount.textContent = String(CCNA_QUESTIONS.length);
-
-  const ccstCount = document.getElementById('nav-count-ccst');
-  if (ccstCount) ccstCount.textContent = String(CCST_QUESTIONS.length);
 
   const primerCount = document.getElementById('nav-count-primer');
   if (primerCount) primerCount.textContent = String(PRIMER_MODULES.length);
@@ -1245,18 +1138,6 @@ function gradeExam() {
 function renderExam() {
   const headerActions = document.getElementById('exam-header-actions');
   const container = document.getElementById('exam-container');
-  const titleEl = document.getElementById('exam-view-title');
-  const descEl = document.getElementById('exam-view-desc');
-
-  if (appState.track === 'ccst') {
-    if (titleEl) titleEl.textContent = 'CCST 100-150 timed exam simulation';
-    if (descEl) descEl.textContent = 'Timed Cisco CCST Networking (100-150) simulation balanced across all 6 official domains. Answers and explanations stay hidden until you submit.';
-    renderCcstExam(container, headerActions);
-    return;
-  }
-
-  if (titleEl) titleEl.textContent = 'Timed exam simulation';
-  if (descEl) descEl.textContent = 'Blueprint-weighted CCNA 200-301 simulation modeled on Boson ExSim. Answers and explanations stay hidden until you grade the exam.';
 
   if (appState.exam.status === 'setup') {
     headerActions.innerHTML = '';
@@ -1897,7 +1778,7 @@ function bindEvents() {
   };
   toggleBtn?.addEventListener('click', () => setSidebarOpen(!document.body.classList.contains('sidebar-open')));
   scrim?.addEventListener('click', () => setSidebarOpen(false));
-  document.querySelectorAll('.nav-tab, #brand-home').forEach((el) => {
+  document.querySelectorAll('.nav-tab').forEach((el) => {
     el.addEventListener('click', () => setSidebarOpen(false));
   });
   document.addEventListener('keydown', (e) => {
@@ -1905,27 +1786,6 @@ function bindEvents() {
       setSidebarOpen(false);
       toggleBtn?.focus();
     }
-  });
-
-  ['brand-home', 'side-all-certs', 'crumb-home'].forEach((id) => {
-    document.getElementById(id)?.addEventListener('click', (e) => {
-      e.preventDefault();
-      setSidebarOpen(false);
-      switchView('home');
-      window.scrollTo({ top: 0 });
-    });
-  });
-
-  document.querySelectorAll('[data-open-track]').forEach((el) => {
-    el.addEventListener('click', (e) => {
-      e.preventDefault();
-      const track = el.dataset.openTrack;
-      const targetView = el.dataset.openView || (track === 'ccst' ? 'ccst' : 'overview');
-      appState.track = track;
-      if (targetView === 'ccst') appState.ccst.status = 'topics';
-      switchView(targetView);
-      window.scrollTo({ top: 0 });
-    });
   });
 
   /* Overview & Topbar actions */
@@ -1942,32 +1802,8 @@ function bindEvents() {
 
   document.getElementById('btn-start-recommended')?.addEventListener('click', () => openPractice('basic', 'all'));
   document.getElementById('btn-drill-missed')?.addEventListener('click', () => openPractice('all', 'missed'));
-
-  document.getElementById('navbar-quick-quiz')?.addEventListener('click', () => {
-    if (appState.track === 'ccst') {
-      startCcstSession({ domain: 'all', limit: 20, shuffle: true });
-      switchView('ccst');
-    } else {
-      openPractice('basic', 'all');
-    }
-  });
-
-  document.getElementById('navbar-drill-missed')?.addEventListener('click', () => {
-    if (appState.track === 'ccst') {
-      const missedQs = CCST_QUESTIONS.filter((q) => ccstProgress.answers[q.id] && !ccstProgress.answers[q.id].correct);
-      if (missedQs.length === 0) return;
-      startCcstSession({
-        domain: 'all',
-        limit: PRACTICE_MAX_QUESTIONS,
-        shuffle: true,
-        title: 'CCST 100-150 — missed questions',
-        customQuestions: missedQs
-      });
-      switchView('ccst');
-    } else {
-      openPractice('all', 'missed');
-    }
-  });
+  document.getElementById('navbar-quick-quiz')?.addEventListener('click', () => openPractice('basic', 'all'));
+  document.getElementById('navbar-drill-missed')?.addEventListener('click', () => openPractice('all', 'missed'));
 
   document.getElementById('btn-reset-progress')?.addEventListener('click', () => {
     const confirmed = window.confirm('Clear all saved CCNA quiz accuracy, flagged items, and subnetting streaks?');
@@ -2023,51 +1859,6 @@ function bindEvents() {
         e.preventDefault();
         toggleFlag(q.id);
         renderPractice();
-      }
-    } else if (appState.view === 'exam' && appState.track === 'ccst' && appState.ccstExam.status === 'running') {
-      const ex = appState.ccstExam;
-      const q = ex.questions[ex.index];
-      if (!q) return;
-
-      if (['1', '2', '3', '4'].includes(e.key)) {
-        const idx = Number(e.key) - 1;
-        if (idx < q.options.length) {
-          e.preventDefault();
-          ex.responses[q.id] = idx;
-          renderExam();
-        }
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        if (ex.index < ex.questions.length - 1) {
-          ex.index += 1;
-          renderExam();
-        }
-      } else if (e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        if (ex.flagged.has(q.id)) ex.flagged.delete(q.id);
-        else ex.flagged.add(q.id);
-        renderExam();
-      }
-    } else if (appState.view === 'ccst' && appState.ccst.status === 'running') {
-      const list = appState.ccst.questions;
-      if (list.length === 0) return;
-      const q = list[appState.ccst.index];
-
-      if (['1', '2', '3', '4'].includes(e.key)) {
-        const idx = Number(e.key) - 1;
-        if (idx < q.options.length) {
-          e.preventDefault();
-          appState.ccst.responses[q.id] = idx;
-          renderCcst();
-        }
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        if (appState.ccst.index < list.length - 1) {
-          appState.ccst.index += 1;
-          renderCcst();
-        } else {
-          finishCcstQuiz();
-        }
       }
     } else if (appState.view === 'flashcards' && e.code === 'Space') {
       if (!appState.flashcards.revealed && appState.flashcards.deck.length > 0) {
@@ -2412,799 +2203,6 @@ function bindPrimerEvents() {
   });
 }
 
-/* =========================================================
- * VIEW: CCST NETWORKING (100-150) REVISION
- * ========================================================= */
-const ccstDomainMap = Object.fromEntries(CCST_DOMAINS.map((d) => [d.id, d]));
-
-function startCcstSession({ domain = 'all', limit = PRACTICE_MAX_QUESTIONS, shuffle = false, title = '', customQuestions = null } = {}) {
-  const cap = Math.min(limit, PRACTICE_MAX_QUESTIONS);
-  let pool = customQuestions
-    ? [...customQuestions]
-    : CCST_QUESTIONS.filter((q) => (domain === 'all' ? true : q.domain === domain));
-  if (shuffle) pool = shuffleArray(pool);
-  const questions = pool.slice(0, cap);
-
-  const dom = ccstDomainMap[domain];
-  appState.ccst.domain = domain;
-  appState.ccst.limit = cap;
-  appState.ccst.title = title || (dom ? `${dom.code} ${dom.name}` : `CCST 100-150 mixed (${questions.length})`);
-  appState.ccst.questions = questions;
-  appState.ccst.index = 0;
-  appState.ccst.responses = {};
-  appState.ccst.lastReport = null;
-  appState.ccst.status = 'running';
-}
-
-function finishCcstQuiz() {
-  const qs = appState.ccst.questions;
-  const answeredCount = qs.filter((q) => appState.ccst.responses[q.id] !== undefined).length;
-  if (answeredCount < qs.length) {
-    const ok = window.confirm(`You have answered ${answeredCount} of ${qs.length} questions. Finish and see results now?`);
-    if (!ok) return;
-  }
-
-  let correct = 0;
-  const items = qs.map((q) => {
-    const picked = appState.ccst.responses[q.id];
-    const ok = picked !== undefined && picked === q.answer;
-    if (ok) correct += 1;
-    if (picked !== undefined) {
-      ccstProgress.answers[q.id] = { picked, correct: ok };
-    }
-    return { q, picked, ok };
-  });
-
-  saveCcstProgress();
-  appState.ccst.lastReport = { correct, total: qs.length, items };
-  appState.ccst.status = 'report';
-  renderCcst();
-  window.scrollTo({ top: 0 });
-}
-
-function renderCcstTopics(root, headerActions) {
-  const totalCorrect = CCST_QUESTIONS.filter((q) => ccstProgress.answers[q.id]?.correct).length;
-  headerActions.innerHTML = `
-    <span class="num-mono">${totalCorrect}/${CCST_QUESTIONS.length} mastered</span>
-    <a class="key key--quiet" href="https://learningnetwork.cisco.com/s/ccst-networking-exam-topics" target="_blank" rel="noopener noreferrer" style="text-decoration: none;">Official blueprint</a>
-  `;
-
-  const cards = CCST_DOMAINS.map((dom) => {
-    const qs = CCST_QUESTIONS.filter((q) => q.domain === dom.id);
-    const mastered = qs.filter((q) => ccstProgress.answers[q.id]?.correct).length;
-    const attempted = qs.filter((q) => ccstProgress.answers[q.id]).length;
-    const media = PRIMER_MEDIA[dom.media];
-    let status = '<span class="status-text status-text--muted">Not started</span>';
-    if (attempted > 0) {
-      const pct = Math.round((mastered / qs.length) * 100);
-      status = mastered === qs.length
-        ? `<span class="status-text status-text--pass">${mastered}/${qs.length} mastered</span>`
-        : `<span class="status-text status-text--warn">${mastered}/${qs.length} mastered (${pct}%)</span>`;
-    }
-    return `
-      <article class="cut practice-topic-card">
-        <div class="practice-topic-card__cover">
-          ${media ? `<img src="${escapeHtml(media.src)}" alt="${escapeHtml(dom.name)}" loading="lazy" />` : ''}
-        </div>
-        <div class="practice-topic-card__body">
-          <div class="practice-topic-card__meta num-mono">Domain ${escapeHtml(dom.code)} · ${qs.length} questions</div>
-          <h2 class="practice-topic-card__title">${escapeHtml(dom.name)}</h2>
-          <p class="practice-topic-card__desc">${escapeHtml(dom.summary)}</p>
-          <div class="practice-topic-card__foot">
-            ${status}
-            <button type="button" class="key key--primary" data-ccst-topic="${dom.id}">Start quiz</button>
-          </div>
-        </div>
-      </article>
-    `;
-  }).join('');
-
-  const missedQs = CCST_QUESTIONS.filter((q) => ccstProgress.answers[q.id] && !ccstProgress.answers[q.id].correct);
-
-  const lastExam = ccstProgress.lastExam;
-  const examCard = `
-    <div class="cut practice-mixed">
-      <div class="practice-mixed__section">
-        <div>
-          <h2 class="section-block__title">Full CCST exam simulation</h2>
-          <p class="view-header__desc">${CCST_EXAM_LENGTH} questions in ${CCST_EXAM_MINUTES} minutes, balanced across all 6 domains. Answers and explanations stay hidden until you submit, as on the real exam.</p>
-          ${lastExam ? `<p class="view-header__desc num-mono">Last exam: ${lastExam.correct}/${lastExam.total} (${lastExam.pct}%)</p>` : ''}
-        </div>
-        <div class="practice-mixed__actions">
-          <button type="button" class="key key--primary" id="btn-ccst-exam-start">Start ${CCST_EXAM_LENGTH}-question exam</button>
-        </div>
-      </div>
-    </div>
-  `;
-
-  root.innerHTML = `
-    ${examCard}
-    <div class="practice-topic-grid">${cards}</div>
-
-    <div class="cut practice-mixed">
-      <div class="practice-mixed__section">
-        <div>
-          <h2 class="section-block__title">Mixed CCST Networking (100-150) drill</h2>
-          <p class="view-header__desc">Practice across all 6 official CCST domains in one session (max ${PRACTICE_MAX_QUESTIONS} questions).</p>
-        </div>
-        <div class="practice-mixed__actions">
-          <button type="button" class="key key--quiet" data-ccst-mixed="20">20 questions</button>
-          <button type="button" class="key key--quiet" data-ccst-mixed="30">30 questions</button>
-          <button type="button" class="key key--primary" data-ccst-mixed="40">40 questions (max)</button>
-        </div>
-      </div>
-
-      <div class="practice-mixed__section practice-mixed__queues">
-        <span class="practice-mixed__label">Targeted review:</span>
-        <div class="practice-mixed__actions">
-          <button type="button" class="key key--quiet" id="btn-ccst-missed" ${missedQs.length === 0 ? 'disabled' : ''}>Missed (${Math.min(missedQs.length, PRACTICE_MAX_QUESTIONS)})</button>
-        </div>
-      </div>
-    </div>
-  `;
-
-  document.getElementById('btn-ccst-exam-start')?.addEventListener('click', () => {
-    startCcstExam(CCST_EXAM_LENGTH, CCST_EXAM_MINUTES);
-  });
-
-  root.querySelectorAll('[data-ccst-topic]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      startCcstSession({ domain: btn.dataset.ccstTopic, limit: PRACTICE_MAX_QUESTIONS, shuffle: false });
-      renderCcst();
-      window.scrollTo({ top: 0 });
-    });
-  });
-
-  root.querySelectorAll('[data-ccst-mixed]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      startCcstSession({ domain: 'all', limit: Number(btn.dataset.ccstMixed), shuffle: true });
-      renderCcst();
-      window.scrollTo({ top: 0 });
-    });
-  });
-
-  document.getElementById('btn-ccst-missed')?.addEventListener('click', () => {
-    if (missedQs.length === 0) return;
-    startCcstSession({
-      domain: 'all',
-      limit: PRACTICE_MAX_QUESTIONS,
-      shuffle: true,
-      title: 'CCST 100-150 — missed questions',
-      customQuestions: missedQs
-    });
-    renderCcst();
-    window.scrollTo({ top: 0 });
-  });
-}
-
-function renderCcstRunning(root, headerActions) {
-  const list = appState.ccst.questions;
-  if (list.length === 0) {
-    appState.ccst.status = 'topics';
-    renderCcstTopics(root, headerActions);
-    return;
-  }
-
-  if (appState.ccst.index >= list.length) appState.ccst.index = 0;
-  const q = list[appState.ccst.index];
-  const picked = appState.ccst.responses[q.id];
-  const dom = ccstDomainMap[q.domain];
-  const answeredCount = list.filter((item) => appState.ccst.responses[item.id] !== undefined).length;
-  const isLast = appState.ccst.index === list.length - 1;
-
-  headerActions.innerHTML = `
-    <button type="button" class="key key--quiet" id="btn-ccst-topics">All CCST topics</button>
-    <button type="button" class="key key--primary" id="btn-ccst-finish">Finish quiz (${answeredCount}/${list.length})</button>
-  `;
-  document.getElementById('btn-ccst-topics')?.addEventListener('click', () => {
-    if (answeredCount > 0 && !window.confirm('Leave this CCST quiz in progress and return to topics?')) return;
-    appState.ccst.status = 'topics';
-    renderCcst();
-  });
-  document.getElementById('btn-ccst-finish')?.addEventListener('click', finishCcstQuiz);
-
-  const cliHtml = q.cli
-    ? `<div class="graphite-cli"><div class="graphite-cli__head"><span>Cisco IOS output</span><span class="num-mono">${escapeHtml(q.id)}</span></div><pre class="graphite-cli__body">${escapeHtml(q.cli)}</pre></div>`
-    : '';
-
-  const optionsHtml = q.options
-    .map((opt, i) => {
-      const isSel = picked === i;
-      return `
-        <button type="button" class="option-btn ${isSel ? 'is-selected' : ''}" data-ccst-opt="${i}" aria-pressed="${isSel ? 'true' : 'false'}">
-          <span class="option-btn__key">${i + 1}</span>
-          <span class="option-btn__text">${escapeHtml(opt)}</span>
-          <span class="option-btn__state">${isSel ? 'Selected' : ''}</span>
-        </button>
-      `;
-    })
-    .join('');
-
-  root.innerHTML = `
-    <div class="quiz-layout">
-      <div class="cut quiz-stage">
-        <div class="quiz-meta">
-          <div class="quiz-meta__tags">
-            <span>CCST 100-150</span>
-            <span class="meta-sep">/</span>
-            <span>${escapeHtml(dom ? `${dom.code} ${dom.name}` : '')}</span>
-            <span class="meta-sep">/</span>
-            <span>Objective ${escapeHtml(q.objective)}</span>
-          </div>
-          <div class="quiz-id">Question ${appState.ccst.index + 1} of ${list.length} (${escapeHtml(q.id)})</div>
-        </div>
-
-        <h2 class="quiz-prompt">${escapeHtml(q.prompt)}</h2>
-        ${cliHtml}
-
-        <div class="options-list" role="group" aria-label="Answer choices">
-          ${optionsHtml}
-        </div>
-
-        <div class="quiz-controls">
-          <div class="quiz-controls__left">
-            <button type="button" class="key key--quiet" id="btn-ccst-prev" ${appState.ccst.index === 0 ? 'disabled' : ''}>Previous</button>
-          </div>
-          <div class="quiz-controls__right">
-            ${
-              isLast
-                ? `<button type="button" class="key key--primary" id="btn-ccst-submit">Finish &amp; see results <span class="kbd-hint">Enter</span></button>`
-                : `<button type="button" class="key key--primary" id="btn-ccst-next">Next question <span class="kbd-hint">Enter</span></button>`
-            }
-          </div>
-        </div>
-      </div>
-
-      <aside class="cut quiz-rail" aria-label="Question navigator">
-        <h2 class="quiz-rail__title">${escapeHtml(appState.ccst.title)}</h2>
-        <p class="quiz-rail__meta">${answeredCount} of ${list.length} answered · results shown at the end</p>
-        <div class="q-grid">
-          ${list
-            .map((item, idx) => {
-              const hasAns = appState.ccst.responses[item.id] !== undefined;
-              let cls = 'q-cell';
-              if (idx === appState.ccst.index) cls += ' is-current';
-              else if (hasAns) cls += ' is-answered';
-              return `<button type="button" class="${cls}" data-ccst-nav="${idx}" aria-label="Go to question ${idx + 1}">${idx + 1}</button>`;
-            })
-            .join('')}
-        </div>
-        <div class="rail-legend">
-          <span>Keys 1 to 4 select options</span>
-          <span>Enter advances to next</span>
-        </div>
-      </aside>
-    </div>
-  `;
-
-  root.querySelectorAll('[data-ccst-opt]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      appState.ccst.responses[q.id] = Number(btn.dataset.ccstOpt);
-      renderCcst();
-    });
-  });
-  document.getElementById('btn-ccst-prev')?.addEventListener('click', () => {
-    if (appState.ccst.index > 0) {
-      appState.ccst.index -= 1;
-      renderCcst();
-    }
-  });
-  document.getElementById('btn-ccst-next')?.addEventListener('click', () => {
-    if (appState.ccst.index < list.length - 1) {
-      appState.ccst.index += 1;
-      renderCcst();
-    }
-  });
-  document.getElementById('btn-ccst-submit')?.addEventListener('click', finishCcstQuiz);
-  root.querySelectorAll('[data-ccst-nav]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      appState.ccst.index = Number(btn.dataset.ccstNav);
-      renderCcst();
-    });
-  });
-}
-
-function renderCcstReport(root, headerActions) {
-  const report = appState.ccst.lastReport;
-  if (!report) {
-    appState.ccst.status = 'topics';
-    renderCcstTopics(root, headerActions);
-    return;
-  }
-
-  const pct = report.total > 0 ? Math.round((report.correct / report.total) * 100) : 0;
-  const passed = pct >= 80;
-  const missedQs = report.items.filter((it) => !it.ok).map((it) => it.q);
-
-  headerActions.innerHTML = '<button type="button" class="key key--quiet" id="btn-ccst-topics">All CCST topics</button>';
-  document.getElementById('btn-ccst-topics')?.addEventListener('click', () => {
-    appState.ccst.status = 'topics';
-    renderCcst();
-  });
-
-  const reviewHtml = report.items
-    .map((it, idx) => {
-      const { q, picked, ok } = it;
-      const yourText = picked !== undefined ? q.options[picked] : 'Unanswered';
-      const rightText = q.options[q.answer];
-      const cliHtml = q.cli
-        ? `<div class="graphite-cli" style="margin: var(--space-xs) 0;"><pre class="graphite-cli__body">${escapeHtml(q.cli)}</pre></div>`
-        : '';
-      return `
-        <div class="explanation-box primer-review-item ${ok ? 'explanation-box--pass' : 'explanation-box--fail'}">
-          <div class="explanation-box__head">Q${idx + 1} (${escapeHtml(q.id)} · Obj ${escapeHtml(q.objective)}) — ${ok ? 'Correct' : 'Incorrect'}</div>
-          <p class="explanation-box__body"><strong>${escapeHtml(q.prompt)}</strong></p>
-          ${cliHtml}
-          <p class="explanation-box__body primer-review__ans">Your answer: ${escapeHtml(yourText)}</p>
-          ${!ok ? `<p class="explanation-box__body">Correct answer: <strong>${escapeHtml(rightText)}</strong></p>` : ''}
-          <p class="explanation-box__body primer-review__exp">${escapeHtml(q.explanation)}</p>
-        </div>
-      `;
-    })
-    .join('');
-
-  root.innerHTML = `
-    <div class="cut primer-results">
-      <div class="primer-results__head">
-        <div>
-          <div class="primer-card__num num-mono">${escapeHtml(appState.ccst.title)} · quiz complete</div>
-          <h2 class="section-block__title">${report.correct} / ${report.total} correct (${pct}%)</h2>
-          <p class="view-header__desc">${passed ? 'Solid CCST score on this section. Keep moving through the remaining domains.' : 'Review the explanations below and retry the missed questions.'}</p>
-        </div>
-        <div class="primer-results__actions">
-          <button type="button" class="key key--quiet" id="btn-ccst-retake">Retake quiz</button>
-          ${missedQs.length > 0 ? `<button type="button" class="key key--quiet" id="btn-ccst-retry-missed">Retry missed (${missedQs.length})</button>` : ''}
-          <button type="button" class="key key--primary" id="btn-ccst-all">All CCST topics</button>
-        </div>
-      </div>
-    </div>
-
-    <h3 class="primer-section-label">Answer review</h3>
-    <div class="primer-review-list">${reviewHtml}</div>
-  `;
-
-  document.getElementById('btn-ccst-retake')?.addEventListener('click', () => {
-    startCcstSession({
-      domain: appState.ccst.domain,
-      limit: appState.ccst.limit,
-      shuffle: true,
-      title: appState.ccst.title
-    });
-    renderCcst();
-    window.scrollTo({ top: 0 });
-  });
-  document.getElementById('btn-ccst-retry-missed')?.addEventListener('click', () => {
-    startCcstSession({
-      domain: appState.ccst.domain,
-      limit: PRACTICE_MAX_QUESTIONS,
-      shuffle: false,
-      title: `${appState.ccst.title} — missed`,
-      customQuestions: missedQs
-    });
-    renderCcst();
-    window.scrollTo({ top: 0 });
-  });
-  document.getElementById('btn-ccst-all')?.addEventListener('click', () => {
-    appState.ccst.status = 'topics';
-    renderCcst();
-    window.scrollTo({ top: 0 });
-  });
-}
-
-/* ---------- CCST exam simulation (50 min, 45 questions, graded at the end) ---------- */
-const CCST_EXAM_LENGTH = 45;
-const CCST_EXAM_MINUTES = 50;
-/* Cisco reports CCST as pass/fail and does not publish its cut score; this is a study target only. */
-const CCST_PASS_BENCHMARK = 70;
-
-function resetCcstExam(status = 'idle') {
-  if (appState.ccstExam.timerId) window.clearInterval(appState.ccstExam.timerId);
-  appState.ccstExam = {
-    status,
-    questions: [],
-    index: 0,
-    responses: {},
-    flagged: new Set(),
-    startedAt: 0,
-    endsAt: 0,
-    secondsLeft: 0,
-    timerId: null,
-    lastReport: null
-  };
-}
-
-/* Balanced draw: equal share per official domain, extra questions go to random domains. */
-function buildCcstExam(count) {
-  const base = Math.floor(count / CCST_DOMAINS.length);
-  const extra = count - base * CCST_DOMAINS.length;
-  const bonus = new Set(shuffleArray(CCST_DOMAINS.map((d) => d.id)).slice(0, extra));
-  const picked = [];
-  CCST_DOMAINS.forEach((dom) => {
-    const quota = base + (bonus.has(dom.id) ? 1 : 0);
-    const pool = shuffleArray(CCST_QUESTIONS.filter((q) => q.domain === dom.id));
-    picked.push(...pool.slice(0, quota));
-  });
-  return shuffleArray(picked);
-}
-
-function startCcstExam(length = CCST_EXAM_LENGTH, minutes = CCST_EXAM_MINUTES) {
-  resetCcstExam('running');
-  const ex = appState.ccstExam;
-  const now = Date.now();
-  const count = Math.min(length, CCST_QUESTIONS.length);
-  ex.questions = buildCcstExam(count);
-  ex.startedAt = now;
-  ex.endsAt = now + minutes * 60 * 1000;
-  ex.secondsLeft = minutes * 60;
-  ex.durationSeconds = minutes * 60;
-  /* Timer is based on the wall clock, so it stays correct if the tab is backgrounded. */
-  ex.timerId = window.setInterval(tickCcstExam, 1000);
-  if (appState.view !== 'exam') {
-    switchView('exam');
-  } else {
-    renderExam();
-  }
-  window.scrollTo({ top: 0 });
-}
-
-function tickCcstExam() {
-  const ex = appState.ccstExam;
-  if (ex.status !== 'running') {
-    if (ex.timerId) window.clearInterval(ex.timerId);
-    ex.timerId = null;
-    return;
-  }
-  ex.secondsLeft = Math.max(0, Math.ceil((ex.endsAt - Date.now()) / 1000));
-  const clock = document.getElementById('ccst-exam-clock');
-  if (clock) {
-    clock.textContent = formatClock(ex.secondsLeft);
-    clock.classList.toggle('exam-timer--warn', ex.secondsLeft <= 300);
-  }
-  if (ex.secondsLeft <= 0) gradeCcstExam({ timedOut: true });
-}
-
-function gradeCcstExam({ timedOut = false } = {}) {
-  const ex = appState.ccstExam;
-  if (ex.status !== 'running') return;
-  if (ex.timerId) {
-    window.clearInterval(ex.timerId);
-    ex.timerId = null;
-  }
-
-  let correct = 0;
-  let answered = 0;
-  const items = ex.questions.map((q) => {
-    const picked = ex.responses[q.id];
-    const ok = picked !== undefined && picked === q.answer;
-    if (picked !== undefined) answered += 1;
-    if (ok) correct += 1;
-    if (picked !== undefined) {
-      ccstProgress.answers[q.id] = { picked, correct: ok };
-    }
-    return { q, picked, ok };
-  });
-
-  const domains = CCST_DOMAINS.map((dom) => {
-    const domItems = items.filter((it) => it.q.domain === dom.id);
-    return { dom, right: domItems.filter((it) => it.ok).length, total: domItems.length };
-  });
-
-  const total = ex.questions.length;
-  const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
-  ccstProgress.lastExam = { correct, total, pct, at: new Date().toISOString() };
-  saveCcstProgress();
-
-  const maxDuration = ex.durationSeconds || CCST_EXAM_MINUTES * 60;
-  ex.lastReport = {
-    correct,
-    total,
-    answered,
-    pct,
-    items,
-    domains,
-    timedOut,
-    usedSeconds: Math.min(maxDuration, Math.round((Date.now() - ex.startedAt) / 1000))
-  };
-  ex.status = 'report';
-  updateTopbarMetrics();
-  renderExam();
-  window.scrollTo({ top: 0 });
-}
-
-function submitCcstExam() {
-  const ex = appState.ccstExam;
-  const answered = Object.keys(ex.responses).length;
-  if (answered < ex.questions.length) {
-    const ok = window.confirm(`You have answered ${answered} of ${ex.questions.length} questions. Submit the exam now?`);
-    if (!ok) return;
-  }
-  gradeCcstExam();
-}
-
-function abandonCcstExam() {
-  if (!window.confirm('Abandon this exam? Nothing will be graded or saved.')) return;
-  resetCcstExam('idle');
-  renderExam();
-}
-
-function renderCcstExamSetup(root, headerActions) {
-  const lastExam = ccstProgress.lastExam;
-  headerActions.innerHTML = lastExam
-    ? `<span class="num-mono">Last exam: ${lastExam.correct}/${lastExam.total} (${lastExam.pct}%)</span>`
-    : '';
-  root.innerHTML = `
-    <div class="cut exam-setup">
-      <h2 class="section-block__title">Configure your CCST Networking (100-150) simulation</h2>
-      <p class="view-header__desc">Questions are drawn evenly across all 6 official CCST domains (Standards &amp; Concepts, Addressing &amp; Subnetting, Endpoints &amp; Media, Infrastructure, Diagnosing Problems, Security). The real Cisco 100-150 exam runs 50 minutes with roughly 40–50 questions.</p>
-      <div class="exam-setup__grid">
-        <div class="exam-option">
-          <div class="progression-step__num">Quick mock (25 min)</div>
-          <h3 class="progression-step__title">20 questions</h3>
-          <p class="progression-step__desc">Fast timed pacing check across all 6 CCST domains with domain breakdown at the end.</p>
-          <div class="exam-option__action">
-            <button type="button" class="key key--quiet" data-start-ccst-exam="20" data-ccst-mins="25">Start 20-question exam</button>
-          </div>
-        </div>
-        <div class="exam-option">
-          <div class="progression-step__num">Full exam (50 min)</div>
-          <h3 class="progression-step__title">45 questions</h3>
-          <p class="progression-step__desc">Matches the real CCST 100-150 pacing: 45 questions in 50 minutes, balanced across all 6 domains.</p>
-          <div class="exam-option__action">
-            <button type="button" class="key key--primary" data-start-ccst-exam="45" data-ccst-mins="50">Start 45-question exam</button>
-          </div>
-        </div>
-      </div>
-      <div class="view-header__actions">
-        <button type="button" class="key key--quiet" data-start-ccst-exam="60" data-ccst-mins="65">Extended 60-question endurance drill (65 min)</button>
-      </div>
-    </div>
-  `;
-  root.querySelectorAll('[data-start-ccst-exam]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      startCcstExam(Number(btn.dataset.startCcstExam), Number(btn.dataset.ccstMins));
-    });
-  });
-}
-
-function renderCcstExamRunning(root, headerActions) {
-  const ex = appState.ccstExam;
-  const list = ex.questions;
-  const q = list[ex.index];
-  const picked = ex.responses[q.id];
-  const answeredCount = Object.keys(ex.responses).length;
-  const flaggedCount = ex.flagged.size;
-  const isLast = ex.index === list.length - 1;
-  const isFlagged = ex.flagged.has(q.id);
-
-  headerActions.innerHTML = `
-    <span class="exam-timer ${ex.secondsLeft <= 300 ? 'exam-timer--warn' : ''}" id="ccst-exam-clock" aria-live="off">${formatClock(ex.secondsLeft)}</span>
-    <button type="button" class="key key--quiet" id="btn-ccst-exam-abandon">Abandon</button>
-    <button type="button" class="key key--primary" id="btn-ccst-exam-submit">Submit exam (${answeredCount}/${list.length})</button>
-  `;
-  document.getElementById('btn-ccst-exam-submit')?.addEventListener('click', submitCcstExam);
-  document.getElementById('btn-ccst-exam-abandon')?.addEventListener('click', abandonCcstExam);
-
-  const cliHtml = q.cli
-    ? `<div class="graphite-cli"><div class="graphite-cli__head"><span>Cisco IOS output</span><span class="num-mono">Item ${ex.index + 1}</span></div><pre class="graphite-cli__body">${escapeHtml(q.cli)}</pre></div>`
-    : '';
-
-  const optionsHtml = q.options
-    .map((opt, i) => {
-      const isSel = picked === i;
-      return `
-        <button type="button" class="option-btn ${isSel ? 'is-selected' : ''}" data-ccst-exam-opt="${i}" aria-pressed="${isSel ? 'true' : 'false'}">
-          <span class="option-btn__key">${i + 1}</span>
-          <span class="option-btn__text">${escapeHtml(opt)}</span>
-          <span class="option-btn__state">${isSel ? 'Selected' : ''}</span>
-        </button>
-      `;
-    })
-    .join('');
-
-  root.innerHTML = `
-    <div class="quiz-layout">
-      <div class="cut quiz-stage">
-        <div class="quiz-meta">
-          <div class="quiz-meta__tags">
-            <span>CCST 100-150 exam simulation</span>
-            <span class="meta-sep">/</span>
-            <span>Domain not shown, as on the real exam</span>
-          </div>
-          <div class="quiz-id">Question ${ex.index + 1} of ${list.length}</div>
-        </div>
-
-        <h2 class="quiz-prompt">${escapeHtml(q.prompt)}</h2>
-        ${cliHtml}
-
-        <div class="options-list" role="group" aria-label="Answer choices">
-          ${optionsHtml}
-        </div>
-
-        <div class="quiz-controls">
-          <div class="quiz-controls__left">
-            <button type="button" class="key key--quiet" id="btn-ccst-exam-prev" ${ex.index === 0 ? 'disabled' : ''}>Previous</button>
-            <button type="button" class="key key--quiet" id="btn-ccst-exam-flag" aria-pressed="${isFlagged ? 'true' : 'false'}">${isFlagged ? 'Unflag' : 'Flag for review'}</button>
-          </div>
-          <div class="quiz-controls__right">
-            <button type="button" class="key key--primary" id="btn-ccst-exam-next" ${isLast ? 'disabled' : ''}>Next</button>
-          </div>
-        </div>
-      </div>
-
-      <aside class="cut quiz-rail" aria-label="Exam navigator">
-        <h2 class="quiz-rail__title">Exam navigator</h2>
-        <p class="quiz-rail__meta">${answeredCount} of ${list.length} answered · ${flaggedCount} flagged</p>
-        <div class="q-grid">
-          ${list
-            .map((item, idx) => {
-              const hasAns = ex.responses[item.id] !== undefined;
-              let cls = 'q-cell';
-              if (idx === ex.index) cls += ' is-current';
-              else if (hasAns) cls += ' is-answered';
-              if (ex.flagged.has(item.id)) cls += ' is-flagged';
-              return `<button type="button" class="${cls}" data-ccst-exam-nav="${idx}" aria-label="Go to question ${idx + 1}">${idx + 1}</button>`;
-            })
-            .join('')}
-        </div>
-        <div class="rail-legend">
-          <span>Keys 1 to 4 select an answer</span>
-          <span>F flags, Enter goes next</span>
-        </div>
-      </aside>
-    </div>
-  `;
-
-  root.querySelectorAll('[data-ccst-exam-opt]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      ex.responses[q.id] = Number(btn.dataset.ccstExamOpt);
-      renderExam();
-    });
-  });
-  document.getElementById('btn-ccst-exam-prev')?.addEventListener('click', () => {
-    if (ex.index > 0) {
-      ex.index -= 1;
-      renderExam();
-    }
-  });
-  document.getElementById('btn-ccst-exam-next')?.addEventListener('click', () => {
-    if (ex.index < list.length - 1) {
-      ex.index += 1;
-      renderExam();
-    }
-  });
-  document.getElementById('btn-ccst-exam-flag')?.addEventListener('click', () => {
-    if (ex.flagged.has(q.id)) ex.flagged.delete(q.id);
-    else ex.flagged.add(q.id);
-    renderExam();
-  });
-  root.querySelectorAll('[data-ccst-exam-nav]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      ex.index = Number(btn.dataset.ccstExamNav);
-      renderExam();
-    });
-  });
-}
-
-function renderCcstExamReport(root, headerActions) {
-  const report = appState.ccstExam.lastReport;
-  if (!report) {
-    resetCcstExam('idle');
-    renderExam();
-    return;
-  }
-
-  headerActions.innerHTML = `
-    <button type="button" class="key key--quiet" id="btn-ccst-exam-back">Exam setup</button>
-    <button type="button" class="key key--primary" id="btn-ccst-exam-new">New 45-question exam</button>
-  `;
-  document.getElementById('btn-ccst-exam-back')?.addEventListener('click', () => {
-    resetCcstExam('idle');
-    renderExam();
-    window.scrollTo({ top: 0 });
-  });
-  document.getElementById('btn-ccst-exam-new')?.addEventListener('click', () => {
-    startCcstExam(CCST_EXAM_LENGTH, CCST_EXAM_MINUTES);
-  });
-
-  const passed = report.pct >= CCST_PASS_BENCHMARK;
-
-  const domainRows = report.domains
-    .filter((d) => d.total > 0)
-    .map((d) => {
-      const domPct = Math.round((d.right / d.total) * 100);
-      const strong = domPct >= CCST_PASS_BENCHMARK;
-      return `
-        <tr>
-          <td><span class="domain-name">${escapeHtml(d.dom.code)} ${escapeHtml(d.dom.name)}</span></td>
-          <td data-label="Score"><span class="num-mono">${d.right}/${d.total}</span></td>
-          <td data-label="Accuracy"><span class="num-mono">${domPct}%</span></td>
-          <td data-label="Verdict"><span class="status-text ${strong ? 'status-text--pass' : 'status-text--fail'}">${strong ? 'Strong' : 'Review domain'}</span></td>
-        </tr>
-      `;
-    })
-    .join('');
-
-  const reviewHtml = report.items
-    .map((it, idx) => {
-      const { q, picked, ok } = it;
-      const yourText = picked !== undefined ? q.options[picked] : 'Unanswered';
-      const rightText = q.options[q.answer];
-      const cliHtml = q.cli
-        ? `<div class="graphite-cli" style="margin: var(--space-xs) 0;"><pre class="graphite-cli__body">${escapeHtml(q.cli)}</pre></div>`
-        : '';
-      return `
-        <div class="explanation-box primer-review-item ${ok ? 'explanation-box--pass' : 'explanation-box--fail'}">
-          <div class="explanation-box__head">Q${idx + 1} (${escapeHtml(q.id)} · Obj ${escapeHtml(q.objective)}) — ${ok ? 'Correct' : 'Incorrect'}</div>
-          <p class="explanation-box__body"><strong>${escapeHtml(q.prompt)}</strong></p>
-          ${cliHtml}
-          <p class="explanation-box__body primer-review__ans">Your answer: ${escapeHtml(yourText)}</p>
-          ${!ok ? `<p class="explanation-box__body">Correct answer: <strong>${escapeHtml(rightText)}</strong></p>` : ''}
-          <p class="explanation-box__body primer-review__exp">${escapeHtml(q.explanation)}</p>
-        </div>
-      `;
-    })
-    .join('');
-
-  root.innerHTML = `
-    <div class="cut exam-report">
-      <div class="exam-score-hero">
-        <div>
-          <div class="stat-cell__label">Exam score</div>
-          <div class="exam-score-num">${report.pct}%</div>
-        </div>
-        <div>
-          <span class="status-text ${passed ? 'status-text--pass' : 'status-text--fail'}" style="font-size: var(--text-xl);">
-            ${passed ? 'Above practice benchmark' : 'Below practice benchmark'}
-          </span>
-          <div class="stat-cell__sub">${report.correct} of ${report.total} correct · ${report.answered} answered · time used ${formatClock(report.usedSeconds)}${report.timedOut ? ' · time ran out, graded automatically' : ''}</div>
-        </div>
-      </div>
-      <p class="view-header__desc" style="margin-top: var(--space-sm);">Cisco reports CCST as pass or fail only and does not publish its cut score. The ${CCST_PASS_BENCHMARK}% benchmark is a study target, not an official result.</p>
-
-      <h3 class="section-block__title" style="margin: var(--space-xl) 0 var(--space-sm);">Domain breakdown</h3>
-      <table class="ledger-table">
-        <thead>
-          <tr>
-            <th scope="col">Exam domain</th>
-            <th scope="col">Score</th>
-            <th scope="col">Accuracy</th>
-            <th scope="col">Verdict</th>
-          </tr>
-        </thead>
-        <tbody>${domainRows}</tbody>
-      </table>
-    </div>
-
-    <h3 class="primer-section-label">Answer review</h3>
-    <div class="primer-review-list">${reviewHtml}</div>
-  `;
-}
-
-function renderCcstExam(root, headerActions) {
-  if (!root || !headerActions) return;
-  if (appState.ccstExam.status === 'running') {
-    renderCcstExamRunning(root, headerActions);
-  } else if (appState.ccstExam.status === 'report') {
-    renderCcstExamReport(root, headerActions);
-  } else {
-    renderCcstExamSetup(root, headerActions);
-  }
-}
-
-function renderCcst() {
-  updateTopbarMetrics();
-  const root = document.getElementById('ccst-root');
-  const headerActions = document.getElementById('ccst-header-actions');
-  if (!root || !headerActions) return;
-
-  if (appState.ccst.status === 'running') {
-    renderCcstRunning(root, headerActions);
-  } else if (appState.ccst.status === 'report') {
-    renderCcstReport(root, headerActions);
-  } else {
-    renderCcstTopics(root, headerActions);
-  }
-}
 
 /* Boot */
 populateDomainSelects();
