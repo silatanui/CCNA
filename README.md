@@ -35,7 +35,7 @@
 
 ## About <a name="about"></a>
 
-**CCNA 200-301 Exam Workbench** is a lightweight, offline-friendly study application built with plain HTML, CSS, and native JavaScript ES modules. There are no frameworks to install and no build pipeline to run — serve the folder over HTTP and open it in any modern browser.
+**CCNA 200-301 Exam Workbench** is a lightweight, offline-friendly study application built with plain HTML, CSS, and native JavaScript ES modules. There are no frameworks to install and no build pipeline to run. Serve the folder over HTTP and open it in any modern browser.
 
 All progress (mastered questions, missed queue, flagged items, completed labs, primer checks, and subnetting streaks) is saved locally in `localStorage`.
 
@@ -124,11 +124,11 @@ CCNA/
   - Practice quiz: `1`–`5` select options, `F` flags a question, `Enter` advances to the next question.
   - CLI flashcards: `Space` reveals the answer.
 - **Direct URLs:** You can bookmark any view directly, for example:
-  - `?view=practice` — Practice quiz topics
-  - `?view=exam` — Timed exam simulator
-  - `?view=lab` — Packet Tracer CLI lab workspace
-  - `?view=subnet` — IPv4 subnetting speed lab
-  - `?view=primer` — Device & topology primer
+  - `?view=practice`: Practice quiz topics
+  - `?view=exam`: Timed exam simulator
+  - `?view=lab`: Packet Tracer CLI lab workspace
+  - `?view=subnet`: IPv4 subnetting speed lab
+  - `?view=primer`: Device & topology primer
 
 ## Running the Tests <a name="tests"></a>
 
@@ -159,23 +159,23 @@ Because there is no build step, the repository can be deployed directly to any s
 
 ## Built Using <a name="built_using"></a>
 
-- **HTML5 & Semantic ARIA** — Accessible tabbed workbench layout
-- **CSS3 (OKLCH Design Tokens)** — Flat, high-contrast engineering ledger UI
-- **Vanilla JavaScript (ES Modules)** — Zero runtime dependencies
-- **Wikimedia Commons** — Creative Commons & Public Domain device photography and diagrams (attributed inline)
+- **HTML5 & Semantic ARIA**: Accessible tabbed workbench layout
+- **CSS3 (OKLCH Design Tokens)**: Flat, high-contrast engineering ledger UI
+- **Vanilla JavaScript (ES Modules)**: Zero runtime dependencies
+- **Wikimedia Commons**: Creative Commons & Public Domain device photography and diagrams (attributed inline)
 
 ## Companion Repository <a name="companion"></a>
 
 Studying for Cisco's entry-level networking certification first? Check out the companion repository:
 
-- **[CCST Networking (100-150) Workbench](https://github.com/silatanui/CCST)** — 98 questions covering all 25 official CCST objectives (`1.1–6.3`), 50-minute exam simulator, device primer, and subnetting lab.
+- **[CCST Networking (100-150) Workbench](https://github.com/silatanui/CCST)**: 98 questions covering all 25 official CCST objectives (`1.1–6.3`), 50-minute exam simulator, device primer, and subnetting lab.
 
 ## Authors <a name="authors"></a>
 
-- [@silatanui](https://github.com/silatanui) — Project creator and maintainer
+- [@silatanui](https://github.com/silatanui) - Project creator and maintainer
 
 ## Acknowledgements <a name="acknowledgements"></a>
 
-- [Cisco CCNA 200-301 Exam Topics](https://learningnetwork.cisco.com/s/ccna-exam-topics) — Official blueprint structure
-- [Wikimedia Commons](https://commons.wikimedia.org/) — Open-licensed networking hardware photos and topology diagrams
-- [The Documentation Compendium](https://github.com/race2infinity/The-Documentation-Compendium) — README structure and documentation guidelines
+- [Cisco CCNA 200-301 Exam Topics](https://learningnetwork.cisco.com/s/ccna-exam-topics) - Official blueprint structure
+- [Wikimedia Commons](https://commons.wikimedia.org/) - Open-licensed networking hardware photos and topology diagrams
+- [The Documentation Compendium](https://github.com/race2infinity/The-Documentation-Compendium) - README structure and documentation guidelines
